@@ -91,6 +91,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   loopback. DPoP protects their credentials there, not the traffic. `t3 serve`
   warns when advertising a non-loopback HTTP address. The iOS app allows
   arbitrary loads so it can reach these addresses.
+  Peer links are stricter: except to loopback, `.ts.net` and tailnet IPv6
+  hosts, their code and token travel only over HTTPS or over TLS pinned to the
+  peer's key. An app on plain HTTP still exposes the one-time code it fetches
+  or hands over.
 - `access-control-allow-origin: *` on the environment API. Auth is a bearer
   header, so the wildcard grants nothing a caller without a token lacks.
 - Rendered Markdown loads remote images and media from the host its author

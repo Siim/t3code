@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 import * as Context from "effect/Context";
 import type * as Undici from "undici";
 
+import { trustOnly } from "../encryptedConnections.ts";
 import { loadUndici, makeHttp1Dispatcher } from "../outboundHttp.ts";
 import type { PeerNameLookupReply, PeerNameLookupRequest } from "./peerNameLookupWorker.ts";
 
@@ -278,14 +279,18 @@ export const make = (resolver: PeerNameResolver, now: () => number) => {
 /**
  * A fetch for requests to peers whose connections resolve names with `lookup`. A request that
  * goes through a proxy leaves its name to the proxy, as with the global fetch. It is undici's
- * own fetch: Node's built-in one rejects a dispatcher from another undici version.
+ * own fetch: Node's built-in one rejects a dispatcher from another undici version. With a `pin`
+ * no proxy is used, as it would hide the key.
  */
 export const makeFetch = (
   lookup: NodeNet.LookupFunction,
   proxy?: Undici.EnvHttpProxyAgent.Options,
+  pin?: string,
 ) => {
   const undici = loadUndici();
-  const dispatcher = makeHttp1Dispatcher(undici, { connect: { lookup } }, proxy);
+  const dispatcher = pin
+    ? new undici.Agent({ allowH2: false, connect: { lookup, ...trustOnly(pin) } })
+    : makeHttp1Dispatcher(undici, { connect: { lookup } }, proxy);
   const fetch = ((input, init) =>
     undici.fetch(
       input as Undici.RequestInfo,

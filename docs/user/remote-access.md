@@ -108,11 +108,13 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
+- **Machines on your network**: You can link to an address such as `http://192.168.1.20:3773`. The link is encrypted and needs no setup, and the linked machine is then listed with an `https` address. If you have to paste a code, copy the whole code from **Settings → Sharing & access → Create link** on the other machine, or the `Link code` that `t3 pair` prints there. Other codes, such as its `Token`, do not work for such an address. If the link stops answering while the other machine is running, link it again. A desktop app can be linked to over your network only while **Settings → Sharing & access → Network access** is on there.
+- **One-time code**: If your app is connected to either machine over plain `http://`, the one-time code for the link crosses your network unencrypted, and someone who reads it could use it first. To avoid that, create the code in the app on the other machine and paste it on the machine you link from.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
 
 ### Read a linked machine's threads
 
-Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). Files, images, and HTML renders stay on the remote machine until you connect directly.
+Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and an https or Tailscale address, and you can manage access). Files, images, and HTML renders stay on the remote machine until you connect directly.
 
 ### Continue a thread on another machine
 

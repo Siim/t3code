@@ -638,7 +638,7 @@ const make = Effect.gen(function* () {
 
       // Only credentials in the issued pairing-code formats are case-insensitive.
       // People type codes in groups such as XXXX-XXXX-XXXX.
-      const compactCredential = credential.replace(/[\s-]/g, "");
+      const compactCredential = credential.split(".")[0]!.replace(/[\s-]/g, "");
       const pairingCredential = PAIRING_TOKEN_PATTERN.test(compactCredential)
         ? compactCredential.toUpperCase()
         : (parseMcpApprovalCode(credential)?.code ?? credential);

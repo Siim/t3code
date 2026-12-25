@@ -152,6 +152,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     return {
       url,
       auth,
+      secrets: Context.get(authContext, ServerSecretStore.ServerSecretStore),
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
       descriptor,
       bearers,

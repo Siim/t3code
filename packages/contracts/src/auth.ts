@@ -323,6 +323,12 @@ export function parseMcpApprovalCode(
   return access && { access, code: mcpApprovalCode(access, match[2]!.toUpperCase()) };
 }
 
+/** The pairing code in a link code, and the key it names. Any other credential is left as it is. */
+export const splitLinkCode = (credential: string) => {
+  const [, code = credential, pin] = /^([^.]+)\.([\w-]{44})$/.exec(credential.trim()) ?? [];
+  return { code, pin };
+};
+
 export const AuthPairingCredentialResult = Schema.Struct({
   id: TrimmedNonEmptyString,
   credential: TrimmedNonEmptyString,

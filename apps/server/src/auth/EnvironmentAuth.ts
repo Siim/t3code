@@ -62,6 +62,7 @@ import {
   MCP_APPROVAL_SUBJECT_PREFIX,
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
+import { linkCode } from "../encryptedConnections.ts";
 import { requestUrl } from "../requestUrl.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
@@ -1514,6 +1515,13 @@ export const make = Effect.gen(function* () {
     });
     return {
       ...toPairingCredential(issued),
+      // Clients read the access in an app approval code, so that one stays as it is.
+      credential:
+        input?.access && input.purpose !== "peer-link"
+          ? issued.credential
+          : yield* linkCode(issued.credential).pipe(
+              Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+            ),
       ...(input?.access ? { access: input.access } : {}),
       ...(input?.access && input.purpose === "peer-link" ? { purpose: input.purpose } : {}),
     };

@@ -4,6 +4,7 @@ import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { linkedAddress } from "@t3tools/shared/hostClassification";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
@@ -335,7 +336,7 @@ function LinkButton({
           {m(accessConfig[edge.link.access].label)}
         </span>
         <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
-          {edge.link.urls[0]}
+          {edge.link.urls.slice(0, 1).map(linkedAddress)}
         </span>
         <span
           className={cn(
@@ -575,7 +576,7 @@ function MemberButton({
       </span>
       <span className="truncate text-foreground/80">{member.detail}</span>
       <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
-        {member.address}
+        {member.address && linkedAddress(member.address)}
       </span>
       {worst === null ? (
         <span />
@@ -930,7 +931,7 @@ function LinkDetails({
         <dd className="min-w-0 font-mono text-2xs break-all text-foreground">
           {link.urls.map((url) => (
             <span key={url} className="block">
-              {url}
+              {linkedAddress(url)}
             </span>
           ))}
         </dd>

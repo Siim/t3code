@@ -36,6 +36,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import { linkCode } from "../encryptedConnections.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
@@ -256,6 +257,7 @@ const formatPairOutput = (input: {
   readonly origin: string;
   readonly pairingUrl: string;
   readonly token: string;
+  readonly linkCode: string;
   readonly expiresAt: DateTime.Utc;
   readonly notes: ReadonlyArray<string>;
 }): string =>
@@ -267,6 +269,7 @@ const formatPairOutput = (input: {
     `Pairing URL: ${input.pairingUrl}`,
     `App link: ${buildPairingAppLink(input.pairingUrl)}`,
     `Token: ${input.token}`,
+    `Link code: ${input.linkCode}`,
     `Expires: ${DateTime.formatIso(input.expiresAt)}`,
     ...input.notes.flatMap((note) => ["", `Note: ${note}`]),
     "",
@@ -526,12 +529,13 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
 }) {
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    return yield* environmentAuth.createPairingLink({
+    const issued = yield* environmentAuth.createPairingLink({
       scopes: input.scopes,
       subject: "one-time-token",
       label: Option.getOrElse(input.label, () => "t3 pair"),
       ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
+    return { ...issued, linkCode: yield* linkCode(issued.credential) };
   }).pipe(
     Effect.provide(
       EnvironmentAuth.layerRuntime.pipe(
@@ -657,6 +661,7 @@ export const pairCommand = Command.make("pair", {
           origin: target.state.origin,
           pairingUrl,
           token: issued.credential,
+          linkCode: issued.linkCode,
           expiresAt: issued.expiresAt,
           notes,
         }),

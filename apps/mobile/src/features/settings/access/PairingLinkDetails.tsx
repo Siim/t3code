@@ -17,7 +17,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { AuthAccessWriteScope, splitLinkCode } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -96,7 +96,7 @@ export function PairingLinkDetails(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Copy code`}
-            accessibilityValue={{ text: credential }}
+            accessibilityValue={{ text: splitLinkCode(credential).code }}
             hitSlop={8}
             onPress={() => copyTextWithHaptic(credential, { target: "pairing code" })}
             className="active:opacity-60"
@@ -106,7 +106,7 @@ export function PairingLinkDetails(props: {
               adjustsFontSizeToFit
               className="text-center font-mono text-2xl tracking-widest text-foreground"
             >
-              {credential}
+              {splitLinkCode(credential).code}
             </Text>
           </Pressable>
           {option === null ? (

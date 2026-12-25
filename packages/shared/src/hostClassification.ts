@@ -87,6 +87,16 @@ export const isTailnetHost = (host: string): boolean => {
   return ipv6 !== null && ipv6PrefixMatches(ipv6, [0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0], 48);
 };
 
+/** Whether others on the network can read what is sent to `url` as it is. */
+export const isReadableOnNetwork = ({ protocol, hostname }: URL): boolean =>
+  protocol === "http:" && !isLocalLoopbackHost(hostname) && !isTailnetHost(hostname);
+
+/** The address a link really uses: a server never links over readable http, only over its own https. */
+export const linkedAddress = (url: string): string => {
+  const parsed = new URL(url);
+  return isReadableOnNetwork(parsed) ? `https://${parsed.hostname}:${parsed.port || 80}` : url;
+};
+
 export const isSharedAddressSpaceHost = (host: string): boolean => {
   const parts = parseIpv4Address(host);
   return parts !== null && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127;
