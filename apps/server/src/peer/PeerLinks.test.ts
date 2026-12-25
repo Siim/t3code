@@ -1,4 +1,5 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { expect, it } from "@effect/vitest";
@@ -23,6 +24,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as LanForwards from "../lan/LanForwards.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -644,4 +646,178 @@ it.effect(
         ).toMatchObject({ urls: [b.url] });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+/** Makes `url` a local network forward to `environmentId`, by its key, that this process holds. */
+const holdForward = Effect.fnUntraced(function* (
+  url: string,
+  environmentId: EnvironmentId,
+  keyId = "first-key",
+) {
+  const held = yield* LanForwards.LanForwards;
+  held.set(url, { environmentId, keyId });
+  yield* Effect.addFinalizer(() => Effect.sync(() => void held.delete(url)));
+});
+
+it.effect("sends nothing secret to a local network forward this process does not hold", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // Once the forward is not held, B's server stands for a program that listens on its port
+      // and claims to be B.
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const { environmentId } = box;
+      const issue = b.auth
+        .issuePairingCredential({ access: "auto", purpose: "peer-link" })
+        .pipe(
+          Effect.map(({ credential }) => ({ pairingCode: credential, access: "auto" }) as const),
+        );
+      yield* holdForward(b.url, environmentId);
+      yield* a.links.linkConfirmed({ ...(yield* issue), environmentId, url: b.url });
+      yield* a.links.link({ ...(yield* issue), url: b.url });
+      expect(yield* probe(a)).toMatchObject({ caller: "T3 Code · Laptop" });
+
+      (yield* LanForwards.LanForwards).delete(b.url);
+      yield* Ref.set(b.bearers, []);
+      expect(yield* Effect.flip(a.links.resolve(environmentId))).toMatchObject({
+        reason: "unreachable",
+      });
+      yield* Effect.flip(probe(a));
+      expect(yield* a.links.list).toMatchObject([{ status: "unreachable", urls: [b.url] }]);
+      const code = yield* issue;
+      yield* Effect.flip(a.links.linkConfirmed({ ...code, environmentId, url: b.url }));
+      yield* Effect.flip(a.links.link({ ...code, url: b.url }));
+      yield* holdForward(b.url, laptop.environmentId);
+      yield* Effect.flip(a.links.resolve(environmentId));
+
+      expect(yield* a.links.unlink(environmentId)).toEqual({ removed: true, endedThere: false });
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+      expect(yield* linkedSessions(b)).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("keeps a link's token from a machine that took over its ID with another key", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // B's server stands for both machines, so a token either is shown ends its session here.
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const { environmentId } = box;
+      const link = b.auth.issuePairingCredential({ access: "auto", purpose: "peer-link" }).pipe(
+        Effect.flatMap(({ credential }) =>
+          a.links.linkConfirmed({
+            environmentId,
+            url: b.url,
+            pairingCode: credential,
+            access: "auto",
+          }),
+        ),
+      );
+      yield* holdForward(b.url, environmentId);
+      yield* link;
+      const [first] = yield* linkedSessions(b);
+      yield* link;
+      const [renewed, ...others] = yield* linkedSessions(b);
+      expect(others).toEqual([]);
+      expect(renewed?.sessionId).not.toBe(first?.sessionId);
+
+      yield* holdForward(b.url, environmentId, "another-key");
+      expect((yield* Effect.flip(a.links.resolve(environmentId))).reason).toBe("unreachable");
+      yield* link;
+      const now = yield* linkedSessions(b);
+      expect(now).toHaveLength(2);
+      expect(now.map(({ sessionId }) => sessionId)).toContain(renewed?.sessionId);
+
+      yield* holdForward(b.url, environmentId);
+      expect(yield* a.links.unlink(environmentId)).toEqual({ removed: true, endedThere: false });
+      expect(yield* linkedSessions(b)).toHaveLength(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("links a confirmed machine only where it answers, and keeps its other addresses", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const other = yield* serveApart(descriptorOf("environment-other", "Other"));
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const first = yield* b.auth.issuePairingCredential({ access: "auto", purpose: "peer-link" });
+      yield* holdForward(b.url, box.environmentId);
+      yield* a.links.link({ url: b.url, pairingCode: first.credential, access: "auto" });
+      // Nothing listens on port 1.
+      const elsewhere = "http://127.0.0.1:1";
+      yield* a.sql`
+        UPDATE peer_environment_links
+        SET urls_json = ${JSON.stringify([elsewhere, b.url.replace("//", "//lan:first-key@")])}
+      `;
+
+      const code = yield* b.auth.issuePairingCredential({
+        access: "full-access",
+        purpose: "peer-link",
+      });
+      const confirmed = {
+        environmentId: box.environmentId,
+        pairingCode: code.credential,
+        access: "full-access",
+      } as const;
+      yield* holdForward(other.url, box.environmentId);
+      const wrong = yield* a.links
+        .linkConfirmed({ ...confirmed, url: other.url })
+        .pipe(Effect.flip);
+      expect(wrong).toMatchObject({ reason: "unreachable", answeredAs: "Other" });
+      expect(yield* linkedSessions(other)).toEqual([]);
+
+      yield* Ref.set(b.descriptor, laptop);
+      yield* holdForward(b.url, laptop.environmentId);
+      const self = yield* a.links
+        .linkConfirmed({ ...confirmed, environmentId: laptop.environmentId, url: b.url })
+        .pipe(Effect.flip);
+      expect(self.reason).toBe("self");
+      yield* Ref.set(b.descriptor, box);
+
+      yield* holdForward(b.url, box.environmentId);
+      // Neither refusal spent the code, and the link it replaces ends on B.
+      expect(yield* a.links.linkConfirmed({ ...confirmed, url: b.url })).toMatchObject({
+        urls: [b.url, elsewhere],
+        access: "full-access",
+      });
+      expect(yield* linkedSessions(b)).toHaveLength(1);
+
+      const move = { environmentId: box.environmentId, from: b.url };
+      const plain = yield* a.links
+        .moveAddress({ ...move, to: "http://192.168.1.20:3773" })
+        .pipe(Effect.flip);
+      expect(plain.message).toContain("plain http");
+      const moved = "http://127.0.0.1:2";
+      yield* a.links.moveAddress({ ...move, to: moved });
+      yield* a.links.moveAddress({ ...move, from: elsewhere, to: "http://127.0.0.1:3" });
+      expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))?.urls).toEqual([
+        moved,
+        elsewhere,
+      ]);
+
+      const locked = yield* Layer.build(
+        layerLinkingEnvironment(
+          laptop,
+          undefined,
+          undefined,
+          ServerSettings.layerTest(
+            {},
+            {
+              organization: "Example Corp",
+              lockedSettings: [],
+              limits: { linkedEnvironments: false },
+            },
+          ),
+        ),
+      );
+      yield* Ref.set(b.probes, 0);
+      const denied = yield* Context.get(locked, PeerLinks.PeerLinks)
+        .linkConfirmed({ ...confirmed, url: b.url })
+        .pipe(Effect.flip);
+      expect(denied.reason).toBe("disabled");
+      expect(yield* Ref.get(b.probes)).toBe(0);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

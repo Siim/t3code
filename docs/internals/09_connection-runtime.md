@@ -33,6 +33,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   a manual step. It never adds a T3 Connect route to an environment saved over another route. The
   catalog records each removal so a removed environment is not saved again; registering it by hand
   or the sign-out cleanup forgets the record.
+- When a local network connection ends, the app drops that route by itself (`automatic` in
+  `removeRoute`). It must not delete what a person wrote: an environment with no other route stays,
+  dead route included, while it holds unsent drafts. Otherwise it is removed without a record,
+  because nobody chose to keep it out.
 
 ## HTTP authorization vs. socket lifetime
 

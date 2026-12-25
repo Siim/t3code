@@ -191,9 +191,13 @@ export const Connection = {
     );
   },
 
-  removeRoute(box: HostRef, connectionId: string): StoryStep {
+  removeRoute(
+    box: HostRef,
+    connectionId: string,
+    automatic?: { readonly keepEnvironment: () => boolean },
+  ): StoryStep {
     return doStep(`remove route ${connectionId} from ${box.environmentId}`, (state) =>
-      state.registry().removeRoute(box.environmentId, connectionId),
+      state.registry().removeRoute(box.environmentId, connectionId, automatic),
     );
   },
 

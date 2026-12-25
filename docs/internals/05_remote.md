@@ -45,6 +45,76 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
 
+### Peer links over the local network
+
+[`LanNetwork`](../../apps/server/src/lan/LanNetwork.ts) finds machines on the LAN and ends in ordinary
+peer links, carried by an encrypted [`LanChannel`](../../apps/server/src/lan/LanChannel.ts).
+
+- **Loopback forwards keep `peerOrigin`'s rule.** It refuses plain HTTP to a LAN address, where the
+  pairing code and token would travel in the clear. A LAN peer is therefore reached at a port on
+  this machine's own loopback that leads into the channel; do not relax the rule instead. That
+  address means nothing on any other device.
+- **A forward belongs to one key.** Links and clients save its URL, so the port is kept across
+  restarts. But any local program can listen there once the server stops, and another machine can
+  take over an environment ID; either would be sent the link's token. So
+  [`PeerLinks`](../../apps/server/src/peer/PeerLinks.ts) stores the address with the name of the
+  peer's key, and uses it only while this process holds the forward to that key. A new key gets a new
+  port, so nothing saved for the old one leads to it. The mark also tells a forward from a loopback
+  address a person entered.
+- **A forward relays HTTP, not bytes, because all ports of 127.0.0.1 share one set of cookies.** A
+  peer's script there could act as the person on this machine's own server. So
+  [`LanForwardHttp`](../../apps/server/src/lan/LanForwardHttp.ts) passes no cookies in either
+  direction and adds a sandbox policy to what a browser could show as a document. It does so on
+  answers to a fetch as well, since a browser may show a stored one as a page later. PDFs, which do not
+  open in a sandbox, and attachments are exempt. Service workers are refused, because one could
+  answer without the policy. HTML previews work like this, but a peer's own web app does not.
+- **The confirmed key is the identity.** Beacons, `hello`, and every name, address and environment ID
+  in them are hints anyone on the network can forge. They may decide where to dial, since a wrong
+  machine fails the keyed handshake, but never whom to trust. Nor may an ID alone turn a machine
+  away, or anyone could keep its real owner out by posing as it.
+- **An environment ID in use is replaced only with a person's knowledge.** A request or found machine
+  can claim the ID of a computer connected here, over the LAN or by any other link. `replaces` names
+  that computer, and clients must show it. A link over another route names no key, so `replaces` is
+  also set when it is the same computer.
+- **A person confirms on both sides.** Six digits hold only because the asker commits to its key and
+  nonce before it sees the other side's. Someone in the middle can then only guess, once for every
+  key and nonce a side hands out, whether or not a person ever sees that request. So the asker takes
+  one answer per ask, and the asked machine [limits how many requests it
+  takes](../../apps/server/src/lan/LanNetworkState.ts). One computer can use many addresses, so that
+  limit is for everyone together, although using it up keeps others out for a while. Allow on the
+  asked machine is not enough: that answer arrives unauthenticated, so a fake machine could claim
+  "allowed" and be given access to the asker. Neither side hands out a link code before the asker's
+  person confirms.
+- **An introduction gives the introducer nothing new.** The asker passes on keys so that N machines
+  need N-1 approvals. A receiver takes one in two cases only. A peer with full access both ways may
+  introduce any machine, because it can already run anything here as this user; that is how a machine
+  added later joins the ones already connected. A managed `maxRuntimeMode` below full access takes
+  away that reason, and so the case. Any other asker may introduce only a machine that its request
+  named, when a person here allowed that request both ways, and at no more than the access allowed.
+  No person here looks at an introduced machine, so neither may introduce one whose environment ID
+  already has a link or another key here, or one that a person here turned away.
+- **Only a person undoes a disconnect or a block.** Both are stored with the machine's key. A
+  disconnected machine may ask again, and confirming its code lifts the record. A blocked key is
+  refused when a request reveals it, which is the first moment it is known, and unblocking only turns
+  the block into a disconnect. A blocked machine can make a new key and ask again like any stranger,
+  but loses every connection that knew the old key. For introductions the environment ID counts as
+  well, since refusing one costs no more than a code. The check is repeated under the lock that
+  admits a machine, because a person may act while it is connecting.
+- **`c:` and `d:` connections stay apart.** The prefix on the channel's identity sends a connection to
+  the control calls (`c:`) or to the environment's own HTTP server (`d:`). `c:` opens as soon as a
+  person here allowed the machine, because finishing needs it; `d:` opens only once both people
+  agreed and the machine was given something here. Any process on a peer can use its loopback
+  forward, so a `d:` connection proves the machine but no caller: normal sessions still apply, and
+  control calls must never be reachable through it.
+- **Removing a key must also cut live connections.** The key is checked when a connection opens, so
+  an open WebSocket outlives it. For the same reason a control call is judged by the key its
+  connection proved, not by the environment ID it names.
+- **Disconnect ends whatever came of a machine's codes**, since a session works over any route, not
+  only the channel. Codes minted through the machine's link count as its own, and so do the sessions
+  they start: its apps, and links of third machines. A code for a third machine is handed to the one
+  that asked, so nothing here can tell who used it; that link ends too and has to be made again.
+  Not traced is what a signed-in app mints itself, such as a pairing link in Sharing & access.
+
 ## Hosted web is a client
 
 The hosted web app stores its connection catalog in the browser and connects directly to each

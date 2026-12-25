@@ -208,7 +208,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
         cwd: REPO_ROOT,
         stdin: "ignore",
         extendEnv: true,
-        env: { ...input.serverEnv, HOME: home },
+        env: { ...input.serverEnv, HOME: home, T3CODE_LAN_DISCOVERY: "0" },
         forceKillAfter: "10 seconds",
       },
     ),

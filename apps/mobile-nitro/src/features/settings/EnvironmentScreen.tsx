@@ -18,6 +18,7 @@ import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { selectOnlySettingsEnvironment } from "./EnvironmentPicker.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
 import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
+import { NetworkSections } from "./NetworkSections.tsx";
 
 /** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
 export function EnvironmentScreen() {
@@ -82,6 +83,7 @@ export function EnvironmentScreen() {
         />
       </GroupedSection>
       <RoutesSection environmentId={environmentId} />
+      <NetworkSections environmentId={environmentId} />
       <GroupedSection>
         <GroupedRow
           icon="person.2"

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { View } from "react-native";
 import { FormSheet } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
@@ -9,6 +9,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { AccountView } from "../cloud/AccountView";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
+import { createPresentationLayers } from "./presentation-layers";
 
 // iOS shows the account in a sheet of its own: the iPhone Duo's side rail never takes the bars
 // of Clerk's navigation stack inside a native-stack screen.
@@ -25,22 +26,11 @@ function closeAccount() {
   appAtomRegistry.set(accountSheetAtom, "closing");
 }
 
-const hostLayersAtom = Atom.make<readonly object[]>([]).pipe(Atom.keepAlive);
+const useIsTopAccountHost = createPresentationLayers();
 
-/**
- * Mounted at the app root and in each full-screen modal screen. The sheet presents from the
- * topmost controller in its host's window, and a full-screen modal takes the screens under it
- * out of the window, so the most recently mounted host presents it.
- */
+/** Mounted at the app root and in each full-screen modal screen. */
 export function AccountSheetHost() {
-  const [layer] = useState(() => ({}));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this host as a presentation layer while it is mounted
-  useEffect(() => {
-    appAtomRegistry.update(hostLayersAtom, (layers) => [...layers, layer]);
-    return () =>
-      appAtomRegistry.update(hostLayersAtom, (layers) => layers.filter((l) => l !== layer));
-  }, [layer]);
-  const ownsSheet = useAtomValue(hostLayersAtom).at(-1) === layer;
+  const ownsSheet = useIsTopAccountHost();
   const presentation = useAtomValue(accountSheetAtom);
   function onDismiss() {
     appAtomRegistry.set(accountSheetAtom, "closed");
