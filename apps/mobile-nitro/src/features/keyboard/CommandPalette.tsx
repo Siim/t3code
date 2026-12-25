@@ -67,6 +67,7 @@ import {
   openTabDetail,
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { connectNetworkEnvironmentIdAtom } from "../../state/lan.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
@@ -123,6 +124,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   toggleBoringSidebar: "folder",
   threadRows: "text.alignleft",
   environments: "desktopcomputer",
+  connectNetwork: "wifi",
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
@@ -378,6 +380,9 @@ function OpenCommandPaletteContent() {
     appAtomRegistry.get(serverEnvironment.configValueAtom(triageEnvironmentId))?.environment
       .capabilities.triage === true;
   const canTriage = triagePermitted && triageCapable;
+  const networkEnvironmentId = useAtomValue(
+    connectNetworkEnvironmentIdAtom(activeThreadRef?.environmentId ?? draftEnvironmentId),
+  );
   const guestSharePermitted = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(activeThreadRef?.environmentId ?? null),
   );
@@ -505,6 +510,29 @@ function OpenCommandPaletteContent() {
         title: m(msg("Toggle sidebar")),
         searchTerms: ["sidebar", "pane", "left", "split", "list"],
         run: () => runCommand("toggleSidebar"),
+      });
+    }
+
+    if (networkEnvironmentId !== null) {
+      const label = labelByEnvironmentId.get(networkEnvironmentId);
+      actions.push({
+        key: "connectNetwork",
+        kind: "action",
+        title: m(msg("Connect your network")),
+        ...(label === undefined ? {} : { detail: m(msg`On ${{ environment: label }}`) }),
+        searchTerms: [
+          "lan",
+          "local network",
+          "nearby computers",
+          "add environment",
+          "link environments",
+          "machines",
+        ],
+        run: () =>
+          openAppLink({
+            kind: "settings",
+            screen: { name: "ConnectNetwork", environmentId: networkEnvironmentId },
+          }),
       });
     }
 
@@ -667,6 +695,7 @@ function OpenCommandPaletteContent() {
     canTriage,
     labelByEnvironmentId,
     m,
+    networkEnvironmentId,
     presentations.length,
     projectOrder,
     projects,

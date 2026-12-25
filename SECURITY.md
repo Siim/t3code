@@ -26,6 +26,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | Principal                                                                                        | How it gets in                                                           | What it may do                                                                                                                                                                                                           |
 | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Anyone who reaches the port                                                                      | Network                                                                  | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows. Nothing else.                                                                                                                   |
+| Anyone who reaches the local network port (`LanChannel`)                                         | A private network the host is on                                         | Read this machine's name, OS and environment ID, and ask a person here to connect. Without a confirmed key it gets no credential and never reaches the main server.                                                      |
 | Full-scope client (desktop, paired browser or phone, `t3 auth session issue`, T3 Connect device) | Pairing, token exchange, Connect mint                                    | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
 | Narrow client                                                                                    | Pairing link with explicit scopes                                        | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                |
 | MCP client (outside agent, subject `mcp-client`)                                                 | OAuth on `/mcp`                                                          | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
@@ -91,6 +92,14 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   loopback. DPoP protects their credentials there, not the traffic. `t3 serve`
   warns when advertising a non-loopback HTTP address. The iOS app allows
   arbitrary loads so it can reach these addresses.
+- The local network port listens even when `T3CODE_HOST` keeps the server on
+  loopback. `T3CODE_LAN_DISCOVERY=0` or managed policy closes it, and the
+  `enableLanDiscovery` setting does once no computer is connected. Development
+  servers, WSL, containers and Linux virtual machines leave it closed by
+  default. Requests to connect are plain HTTP and carry no secret; the six-digit
+  code is not one. Everything after them is encrypted with the confirmed key. A
+  computer with full access both ways can connect further ones here without a
+  person, since it could already pair them from a shell.
 - `access-control-allow-origin: *` on the environment API. Auth is a bearer
   header, so the wildcard grants nothing a caller without a token lacks.
 - Rendered Markdown loads remote images and media from the host its author

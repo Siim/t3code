@@ -2,7 +2,6 @@ import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
-  connectLinkedEnvironment,
   type LinkedThreadOpen,
   resolveLinkedThreadOpen,
 } from "@t3tools/client-runtime/linked-thread";
@@ -18,16 +17,15 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { connectPairing, reachesEnvironment } from "../connection/onboarding";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { readEnvironment, useEnvironmentConnected, useEnvironmentLabel } from "./environments";
+import { usePairLinkedEnvironment } from "./pairLinkedEnvironment";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
-import { useAtomCommand } from "./use-atom-command";
 
 /**
  * Whether this client opens a thread on `environmentId` directly, or read-only through
@@ -240,13 +238,7 @@ export function useConnectLinkedEnvironment(
   const navigate = useNavigate();
   const router = useRouter();
   const setPrefill = useAtomSet(addEnvironmentPrefillAtom);
-  const mayPair = useAtomValue(
-    peerLinkEnvironment.pairClient.permissionAtom(surface.viaEnvironmentId),
-  );
-  const quiet = { reportFailure: false, reportDefect: false } as const;
-  const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
-  const reaches = useAtomCommand(reachesEnvironment, quiet);
-  const pair = useAtomCommand(connectPairing, quiet);
+  const { pair } = usePairLinkedEnvironment(surface.viaEnvironmentId);
   const [state, setState] = useAtom(
     linkedEnvironmentConnectAtom(
       `${panelRef === null ? "main" : scopedThreadKey(panelRef)}:${surface.id}`,
@@ -276,29 +268,9 @@ export function useConnectLinkedEnvironment(
       (panelRef === null ||
         selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef)?.id ===
           surface.id);
-    const outcome = await connectLinkedEnvironment({
+    const outcome = await pair({
+      environmentId: surface.environmentId,
       label: surface.label,
-      requestPairing: async () => {
-        // Without it the linking environment refuses; the user can still pair by hand.
-        if (!mayPair) return null;
-        const result = await requestPairing({
-          environmentId: surface.viaEnvironmentId,
-          input: { environmentId: surface.environmentId },
-        });
-        return result._tag === "Success" ? result.value : null;
-      },
-      reaches: async (host) => {
-        const result = await reaches({ host, environmentId: surface.environmentId });
-        return result._tag === "Success" && result.value;
-      },
-      pair: async ({ host, pairingCode }) => {
-        const result = await pair({
-          host,
-          pairingCode,
-          expectedEnvironmentId: surface.environmentId,
-        });
-        return result._tag === "Success";
-      },
     }).finally(stopWatchingTab);
     if (outcome.type === "unreachable") {
       setState({ phase: "unreachable", label: outcome.label });

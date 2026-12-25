@@ -61,6 +61,10 @@ export function usePendingKeys(draft: string, owner: string) {
   return [keys, update] as const;
 }
 
+export function hasPendingKeysWhere(matches: (draft: string) => boolean) {
+  return [...useKeys.getState().values()].some(({ draft }) => matches(draft));
+}
+
 export function clearPendingKeysWhere(matches: (draft: string, owner: string) => boolean) {
   const state = useKeys.getState();
   if (state.size)

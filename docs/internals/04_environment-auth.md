@@ -138,6 +138,13 @@ model.
   there is and is taken as the person's answer.
   What those files go on to run, such as a package script or a file they source, is not part of
   the digest, so an approval is for the named files and not for everything the push executes.
+- **The local network port answers strangers.** [`LanChannel`](../../apps/server/src/lan/LanChannel.ts)
+  listens on the LAN even with network access off or `T3CODE_HOST` on loopback. Without a confirmed
+  key a caller gets only the ask protocol: what this machine is called, and a request for a person to
+  answer. It returns no credential, refuses browsers, and caps how many requests are open and for how
+  long. Asking and allowing are client RPCs that need `access:write` and the scopes they hand out.
+  Allowing and confirming are never MCP tools, or an agent could admit a machine by itself. See
+  [Remote architecture](./05_remote.md#peer-links-over-the-local-network).
 - **Peer-link client pairing.** Only a full-access peer link may mint a one-time client pairing on
   the linked environment (since full-access agents can already run `t3 auth pairing create`). The
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather

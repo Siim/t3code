@@ -28,6 +28,7 @@ import { AccessPermissionsScreen, AccessScreen } from "./AccessScreen.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
+import { ConnectNetworkScreen } from "./ConnectNetworkScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
@@ -148,6 +149,11 @@ export function SettingsTab() {
         name="Environment"
         component={StandardEnvironmentScreen}
         options={{ title: m(msg("Environment")) }}
+      />
+      <SettingsStack.Screen
+        name="ConnectNetwork"
+        component={ConnectNetworkScreen}
+        options={{ title: m(msg("Connect network")) }}
       />
       <SettingsStack.Screen
         name="Access"

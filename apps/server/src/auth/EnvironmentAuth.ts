@@ -631,6 +631,7 @@ export class EnvironmentAuth extends Context.Service<
     readonly listPairingLinks: (input?: {
       readonly excludeSubjects?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyArray<AuthPairingLink>, ServerAuthInternalError>;
+    /** Ends an unused code. False once it was used, though a sign-in still under way fails too. */
     readonly revokePairingLink: (id: string) => Effect.Effect<boolean, ServerAuthInternalError>;
     readonly issueSession: (input?: {
       readonly ttl?: Duration.Duration;
@@ -692,6 +693,8 @@ export class EnvironmentAuth extends Context.Service<
        * refused when "revoke all others" has run since.
        */
       readonly approvedAtRevocationCount?: number;
+      /** The pairing link whose code approved it. Refused when that was revoked since. */
+      readonly pairingLinkId?: string;
     }) => Effect.Effect<
       {
         readonly sessionId: AuthSessionId;
@@ -701,15 +704,16 @@ export class EnvironmentAuth extends Context.Service<
       ServerAuthInvalidCredentialError | ServerAuthInternalError
     >;
     /**
-     * Spends a code covering all granted scopes and returns the level it approves. A level-bound
-     * code must name `access`. Rejects desktop grants and leaves refused codes unspent.
+     * Spends a code covering all granted scopes and returns the level it approves, with the
+     * pairing link it came from. A level-bound code must name `access`. Rejects desktop grants and
+     * leaves refused codes unspent.
      */
     readonly consumeMcpApprovalCode: (
       code: string,
       access: AuthMcpClientAccess,
       peerLink?: boolean,
     ) => Effect.Effect<
-      AuthMcpClientAccess,
+      { readonly access: AuthMcpClientAccess; readonly pairingLinkId?: string },
       ServerAuthMcpApprovalCodeError | ServerAuthInternalError
     >;
   }
@@ -1033,6 +1037,27 @@ export const make = Effect.gen(function* () {
       connectTrustLock.withPermits(1),
     );
 
+  // Most sign-ins use a code first and issue its session under the lock later. A code revoked in
+  // between is remembered here; a restart ends such sign-ins by itself. An ID here is no proof that
+  // the link is dead: revoking an approved T3 Connect request leaves it usable.
+  const revokedPairingLinks = yield* Ref.make<ReadonlySet<string>>(new Set());
+  const issueUnlessLinkRevoked = <A, E>(
+    pairingLinkId: string | undefined,
+    issue: Effect.Effect<A, E>,
+  ) =>
+    Ref.get(revokedPairingLinks).pipe(
+      Effect.flatMap((revoked): Effect.Effect<A, E | ServerAuthInvalidCredentialError> =>
+        pairingLinkId === undefined || !revoked.has(pairingLinkId)
+          ? issue
+          : Effect.fail(
+              new ServerAuthInvalidCredentialError({
+                diagnostic: "The pairing link was revoked before its session was issued.",
+                credentialFailureReason: "session_revoked",
+              }),
+            ),
+      ),
+    );
+
   const createBrowserSession: EnvironmentAuth["Service"]["createBrowserSession"] = Effect.fn(
     "EnvironmentAuth.createBrowserSession",
   )(function* (credential, requestMetadata, previousSessionToken) {
@@ -1070,20 +1095,26 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.mapError(toBootstrapExchangeError));
     const session = yield* issueUnlessOthersRevokedSince(
       revocationsAtStart,
-      sessions
-        .issue({
-          method: "browser-session-cookie",
-          subject: grant.subject,
-          scopes: grant.scopes,
-          ...(previousSession?.method === "browser-session-cookie"
-            ? { replaceSessionId: previousSession.sessionId }
-            : {}),
-          client: {
-            ...requestMetadata,
-            ...(grant.label ? { label: grant.label } : {}),
-          },
-        })
-        .pipe(Effect.mapError((cause) => new ServerAuthAuthenticatedSessionIssueError({ cause }))),
+      issueUnlessLinkRevoked(
+        grant.pairingLinkId,
+        sessions
+          .issue({
+            method: "browser-session-cookie",
+            subject: grant.subject,
+            scopes: grant.scopes,
+            ...(grant.pairingLinkId ? { pairingLinkId: grant.pairingLinkId } : {}),
+            ...(previousSession?.method === "browser-session-cookie"
+              ? { replaceSessionId: previousSession.sessionId }
+              : {}),
+            client: {
+              ...requestMetadata,
+              ...(grant.label ? { label: grant.label } : {}),
+            },
+          })
+          .pipe(
+            Effect.mapError((cause) => new ServerAuthAuthenticatedSessionIssueError({ cause })),
+          ),
+      ),
     );
     return {
       response: {
@@ -1098,7 +1129,7 @@ export const make = Effect.gen(function* () {
 
   type ResolvedBootstrapGrant = Pick<
     PairingGrantStore.BootstrapGrant,
-    "scopes" | "subject" | "label"
+    "scopes" | "subject" | "label" | "pairingLinkId"
   > & {
     readonly method: PairingGrantStore.BootstrapGrant["method"] | "reusable-dev-token";
   };
@@ -1233,6 +1264,7 @@ export const make = Effect.gen(function* () {
                   method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
                   subject: grant.subject,
                   scopes: grantedScopes,
+                  ...(grant.pairingLinkId ? { pairingLinkId: grant.pairingLinkId } : {}),
                   ...(input?.proofKeyThumbprint
                     ? {
                         proofKeyThumbprint: input.proofKeyThumbprint,
@@ -1254,7 +1286,10 @@ export const make = Effect.gen(function* () {
               // A proof-key exchange holds the lock from before it spends its credential.
               return yield* input?.proofKeyThumbprint
                 ? issue
-                : issueUnlessOthersRevokedSince(revocationsAtStart, issue);
+                : issueUnlessOthersRevokedSince(
+                    revocationsAtStart,
+                    issueUnlessLinkRevoked(grant.pairingLinkId, issue),
+                  );
             }),
           ),
           Effect.flatMap(toAccessTokenResult),
@@ -1344,7 +1379,8 @@ export const make = Effect.gen(function* () {
     );
 
   const revokePairingLink: EnvironmentAuth["Service"]["revokePairingLink"] = (id) =>
-    bootstrapCredentials.revoke(id).pipe(
+    Ref.update(revokedPairingLinks, (revoked) => new Set(revoked).add(id)).pipe(
+      Effect.andThen(bootstrapCredentials.revoke(id)),
       connectTrustLock.withPermits(1),
       Effect.mapError((cause) => new ServerAuthPairingLinkRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokePairingLink"),
@@ -1790,6 +1826,7 @@ export const make = Effect.gen(function* () {
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         peerLink: input.peerLink,
+        ...(input.pairingLinkId ? { pairingLinkId: input.pairingLinkId } : {}),
         client: { ...input.client, label: input.label, deviceType: "bot" },
       })
       .pipe(
@@ -1799,10 +1836,11 @@ export const make = Effect.gen(function* () {
           expiresAt: issued.expiresAt,
         })),
         Effect.mapError((cause) => new ServerAuthSessionTokenIssueError({ cause })),
+        (issue) => issueUnlessLinkRevoked(input.pairingLinkId, issue),
       );
     return (
       input.approvedAtRevocationCount === undefined
-        ? issue
+        ? connectTrustLock.withPermits(1)(issue)
         : issueUnlessOthersRevokedSince(input.approvedAtRevocationCount, issue)
     ).pipe(Effect.withSpan("EnvironmentAuth.issueMcpClientSession"));
   };
@@ -1827,7 +1865,10 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((grant) =>
         grant.method !== "one-time-token" && grant.method !== "reusable-dev-token"
           ? Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "not_a_pairing_code" }))
-          : Effect.succeed(mcpApprovalLevel(grant.subject) ?? access),
+          : Effect.succeed({
+              access: mcpApprovalLevel(grant.subject) ?? access,
+              ...(grant.pairingLinkId ? { pairingLinkId: grant.pairingLinkId } : {}),
+            }),
       ),
       Effect.withSpan("EnvironmentAuth.consumeMcpApprovalCode"),
     );

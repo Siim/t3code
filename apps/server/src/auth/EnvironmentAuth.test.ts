@@ -610,7 +610,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
 
         expect(
           yield* serverAuth.consumeMcpApprovalCode(pairing.credential, "approval-required", true),
-        ).toBe("approval-required");
+        ).toEqual({ access: "approval-required", pairingLinkId: pairing.id });
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 

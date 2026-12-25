@@ -38,6 +38,7 @@ import {
   type CliAuthLocationFlags,
   resolveCliAuthConfig,
 } from "./config.ts";
+import { environmentNetworkCommands, linksOfRunningServer } from "./environmentNetwork.ts";
 import { readSettingsObject, resolveSettingsPaths, updateSettingsFile } from "./theme.ts";
 
 /**
@@ -281,15 +282,15 @@ const environmentLinkCommand = Command.make("link", {
 const environmentListCommand = Command.make("list", { ...authLocationFlags, json: jsonFlag }).pipe(
   Command.withDescription("List linked environments and whether each answers now."),
   Command.withHandler((flags) =>
-    runWithPeerLinks(
-      flags,
-      (links) =>
-        Effect.gen(function* () {
-          const listed = yield* links.list;
-          yield* Console.log(flags.json ? `${yield* encodeLinks(listed)}\n` : formatLinks(listed));
-        }),
-      { quietLogs: flags.json },
-    ),
+    Effect.gen(function* () {
+      const seenHere = yield* runWithPeerLinks(flags, (links) => links.list, {
+        quietLogs: flags.json,
+      });
+      const links = seenHere.some((link) => link.status === "unreachable")
+        ? yield* linksOfRunningServer(flags).pipe(Effect.orElseSucceed(() => seenHere))
+        : seenHere;
+      yield* Console.log(flags.json ? `${yield* encodeLinks(links)}\n` : formatLinks(links));
+    }),
   ),
 );
 
@@ -395,5 +396,6 @@ export const environmentCommand = Command.make("environment").pipe(
     environmentLinkCommand,
     environmentListCommand,
     environmentUnlinkCommand,
+    ...environmentNetworkCommands,
   ]),
 );

@@ -824,6 +824,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     OTEL_SDK_DISABLED: "true",
     T3CODE_DEV_SEED: "0",
+    T3CODE_LAN_DISCOVERY: "0",
     ...options.forge?.env,
   };
   const port = yield* freePort;

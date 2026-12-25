@@ -64,6 +64,8 @@ import {
   useRetainedRelayEnvironments,
 } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
+import { useAdoptedLanPeers } from "~/state/lan";
+import { isLanRoute } from "~/state/lanPeers.logic";
 import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
@@ -273,6 +275,7 @@ function useFleetGraph() {
   const gt = useGT();
   const m = useMessages();
   const { environments } = useEnvironments();
+  const adoptedLanPeers = useAdoptedLanPeers();
   const hosts = usePeerLinkHosts();
   const nowMinute = useNowMinute();
   const hostsKey = environmentIdsKey(hosts.map((host) => host.environmentId));
@@ -318,7 +321,9 @@ function useFleetGraph() {
       enabled: environment.entry.enabled,
       routes: connectionRoutes(environment.entry).map((route) => ({
         id: connectionRouteId(route.target),
-        kind: connectionRouteKind(route),
+        kind: isLanRoute(adoptedLanPeers, environment.environmentId, route)
+          ? "lan"
+          : connectionRouteKind(route),
         ...(connectionRouteKind(route) === "tailnet" &&
         routeHttpBaseUrl(route)?.startsWith("https:") === true
           ? { label: connectionRouteLabelText(route, m) }

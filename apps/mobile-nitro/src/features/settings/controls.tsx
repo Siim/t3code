@@ -4,13 +4,22 @@ import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matr
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
+import {
+  type RefreshControl,
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  TextInput,
+  View,
+} from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useSlow } from "../../lib/useSlow.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { Switch } from "../../ui/Switch.tsx";
@@ -54,12 +63,42 @@ export function SettingsPage(props: {
   );
 }
 
-export function Note(props: { readonly children: string; readonly tone?: "danger" }) {
+/**
+ * A SettingsPage for a partial-height sheet. There iOS insets the page for the title bar only after
+ * it is laid out and leaves it scrolled under the bar, so this pads the page for the bar instead.
+ */
+export function SheetSettingsPage(props: { readonly children: ReactNode }) {
+  const theme = useTheme();
+  const insets = useSafeArea("top", "left", "right");
+  const bottom = useBottomInset();
+  if (Platform.OS !== "ios") return <SettingsPage>{props.children}</SettingsPage>;
+  return (
+    <ScrollView
+      contentInsetAdjustmentBehavior="never"
+      layout={{ flex: 1 }}
+      style={{ background: theme.sheetSolid }}
+    >
+      <ScrollViewContent
+        layout={{
+          gap: SETTINGS_SECTION_GAP,
+          paddingTop: insets.top + rem(1),
+          paddingBottom: bottom + 24,
+          paddingLeft: insets.left + rem(1.25),
+          paddingRight: insets.right + rem(1.25),
+        }}
+      >
+        {props.children}
+      </ScrollViewContent>
+    </ScrollView>
+  );
+}
+
+export function Note(props: { readonly children: string; readonly tone?: "danger" | "warning" }) {
   const theme = useTheme();
   return (
     <Text
       fontSize={14}
-      color={props.tone === "danger" ? theme.danger : theme.secondary}
+      color={props.tone === undefined ? theme.secondary : theme[props.tone]}
       numberOfLines={0}
       layout={{ paddingLeft: 4, paddingRight: 4 }}
     >
