@@ -1,5 +1,4 @@
 import {
-  type ConnectionRoute,
   type ConnectionTarget,
   connectionRouteId,
   connectionRouteLabelText,
@@ -13,8 +12,6 @@ import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
-import { useAdoptedLanPeers } from "~/state/lan";
-import { type AdoptedLanPeers, isLanRoute } from "~/state/lanPeers.logic";
 import { usePreparedConnection } from "~/state/session";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -34,15 +31,10 @@ export function environmentTransportLabel(
   environment: EnvironmentPresentation,
   activeTarget: ConnectionTarget | null = null,
   resolve: MessageResolver = mSource,
-  adoptedLanPeers: AdoptedLanPeers = {},
 ): string {
-  const { entry, environmentId } = environment;
+  const { entry } = environment;
   if (entry.target._tag === "PrimaryConnectionTarget") return resolve(msg("This machine"));
   const routes = connectionRoutes(entry);
-  const routeLabel = (route: ConnectionRoute) =>
-    isLanRoute(adoptedLanPeers, environmentId, route)
-      ? "LAN"
-      : connectionRouteLabelText(route, resolve);
   if (routes.length > 1) {
     const active =
       activeTarget === null
@@ -51,10 +43,9 @@ export function environmentTransportLabel(
             (route) => connectionRouteId(route.target) === connectionRouteId(activeTarget),
           );
     return active === undefined
-      ? routeLabel(routes[0]!)
-      : resolve(msg`via ${{ route: routeLabel(active) }}`);
+      ? connectionRouteLabelText(routes[0]!, resolve)
+      : resolve(msg`via ${{ route: connectionRouteLabelText(active, resolve) }}`);
   }
-  if (isLanRoute(adoptedLanPeers, environmentId, routes[0]!)) return "LAN";
   if (environment.relayManaged) return T3_CONNECT_NAME;
   if (isDesktopLocalConnectionTarget(entry.target)) return "WSL";
   if (
@@ -70,14 +61,12 @@ export function environmentTransportLabel(
 export function useEnvironmentTransportLabel(environment: EnvironmentPresentation): string {
   const prepared = usePreparedConnection(environment.environmentId);
   const resolve = useMessages();
-  const adoptedLanPeers = useAdoptedLanPeers();
   return environmentTransportLabel(
     environment,
     environment.connection.phase === "connected" && prepared._tag === "Some"
       ? prepared.value.target
       : null,
     resolve,
-    adoptedLanPeers,
   );
 }
 

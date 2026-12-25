@@ -80,7 +80,6 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
-  NetworkIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -294,11 +293,6 @@ import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
-import {
-  connectNetworkEnvironmentIdAtom,
-  namesLanComputerAtom,
-  openConnectNetwork,
-} from "../state/lan";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -620,10 +614,6 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const networkEnvironmentId = useAtomValue(
-    connectNetworkEnvironmentIdAtom(activeCopyThreadOrDraft?.environmentId ?? null),
-  );
-  const namesNetworkEnvironment = useAtomValue(namesLanComputerAtom(networkEnvironmentId));
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2124,31 +2114,6 @@ function OpenCommandPaletteDialog(props: {
       );
     },
   });
-
-  if (networkEnvironmentId !== null) {
-    const asking = namesNetworkEnvironment
-      ? environments.find(({ environmentId }) => environmentId === networkEnvironmentId)
-      : undefined;
-    actionItems.push({
-      kind: "action",
-      value: "action:connect-network",
-      searchTerms: [
-        "connect your network",
-        "lan",
-        "local network",
-        "nearby computers",
-        "add environment",
-        "link environments",
-        "machines",
-      ],
-      title: gt`Connect your network`,
-      ...(asking === undefined ? {} : { description: gt`Asks from ${{ computer: asking.label }}` }),
-      icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        openConnectNetwork(networkEnvironmentId);
-      },
-    });
-  }
 
   if (workflowsReachable) {
     actionItems.push({

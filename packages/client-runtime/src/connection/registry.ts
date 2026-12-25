@@ -145,13 +145,11 @@ export class EnvironmentRegistry extends Context.Service<
     >;
     /**
      * Removing an environment's last route removes the environment, the same as
-     * `remove`. With `automatic` no person asked for it: nothing changes while
-     * `keepEnvironment` holds, and T3 Connect may add a removed environment back.
+     * `remove`.
      */
     readonly removeRoute: (
       environmentId: EnvironmentId,
       routeId: string,
-      automatic?: { readonly keepEnvironment: () => boolean },
     ) => Effect.Effect<
       void,
       | Persistence.ConnectionPersistenceError
@@ -1022,7 +1020,6 @@ export const make = Effect.gen(function* () {
   /** Callers hold its lease lock. */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
     environmentId: EnvironmentId,
-    options?: { readonly automatic: boolean },
   ) {
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
       return yield* new PlatformEnvironmentRemovalError({
@@ -1032,7 +1029,7 @@ export const make = Effect.gen(function* () {
     const entry = yield* getEntry(environmentId);
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
-    yield* registrations.remove(environmentId, options);
+    yield* registrations.remove(environmentId);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
@@ -1162,7 +1159,6 @@ export const make = Effect.gen(function* () {
   const removeRoute = Effect.fn("EnvironmentRegistry.removeRoute")(function* (
     environmentId: EnvironmentId,
     routeId: string,
-    automatic?: { readonly keepEnvironment: () => boolean },
   ) {
     // One lock for the whole decision: a route registered between "this was
     // the last route" and the removal must not be deleted with it.
@@ -1174,10 +1170,7 @@ export const make = Effect.gen(function* () {
         const route = routes.find((candidate) => connectionRouteId(candidate.target) === routeId);
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
-        if (remaining.length === 0) {
-          if (automatic?.keepEnvironment() === true) return;
-          return yield* removeLocked(environmentId, { automatic: automatic !== undefined });
-        }
+        if (remaining.length === 0) return yield* removeLocked(environmentId);
         const remembered = (yield* Ref.get(lastConnectedRoutes)).get(environmentId);
         if (
           remembered !== undefined &&

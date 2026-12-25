@@ -541,22 +541,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.removeRoute(dualDirect, dualRoute2),
         Connection.expectEntry(dualDirect, { present: true }),
         Connection.expectStorage(dualDirect, { hasServerConfigCache: true }),
-        Connection.removeRoute(dualDirect, dualRoute1, { keepEnvironment: () => true }),
-        Connection.expectEntry(dualDirect, { present: true }),
-        Connection.expectStorage(dualDirect, { hasServerConfigCache: true }),
         Connection.removeRoute(dualDirect, dualRoute1),
         Connection.expectEntry(dualDirect, { present: false }),
         Connection.expectStorage(dualDirect, { hasServerConfigCache: false }),
-        Auth.expectRegistryState({ removedTombstones: [dualDirect] }),
-
-        // A removal nobody asked for must not keep T3 Connect from adding it back.
-        Story.Client.registerBearer(dualDirect, {
-          connectionId: dualRoute1,
-          httpBaseUrl: "http://192.168.1.51:3773",
-          bearerToken: "revoked",
-        }),
-        Connection.removeRoute(dualDirect, dualRoute1, { keepEnvironment: () => false }),
-        Auth.expectRegistryState({ absent: [dualDirect], removedTombstonesEmpty: true }),
       );
     },
   );

@@ -119,12 +119,6 @@ import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
-import * as LanBeacon from "./lan/LanBeacon.ts";
-import * as LanChannel from "./lan/LanChannel.ts";
-import * as LanIdentity from "./lan/LanIdentity.ts";
-import * as LanNetwork from "./lan/LanNetwork.ts";
-import * as LanPeers from "./lan/LanPeers.ts";
-import * as LanPeerSessions from "./lan/LanPeerSessions.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
@@ -465,10 +459,7 @@ const layerHttpServer = Layer.unwrap(
           Layer.provideMerge(layerListen),
         )
       : layerListen;
-    return Layer.merge(
-      PrivateNetworkListener.layer(() => httpServer!),
-      LanChannel.layer(() => httpServer!),
-    ).pipe(
+    return PrivateNetworkListener.layer(() => httpServer!).pipe(
       Layer.provideMerge(layerServe),
       Layer.merge(SpawnWorker.layerServer),
       Layer.merge(layerFileSystem),
@@ -1101,16 +1092,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
-  Layer.provide(
-    Layer.merge(
-      PeerLinkRequests.layer,
-      LanNetwork.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(LanBeacon.layer, LanIdentity.layer, LanPeers.layer, LanPeerSessions.layer),
-        ),
-      ),
-    ),
-  ),
+  Layer.provide(PeerLinkRequests.layer),
   // Moving a thread to a linked environment, from Settings, menus and agents,
   // and applying one moved here (t3_thread_import).
   Layer.provide(

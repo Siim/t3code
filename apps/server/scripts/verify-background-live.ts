@@ -203,7 +203,6 @@ function startServer() {
     ["apps/server/src/bin.ts", "start", "--bootstrap-fd", "3", "--log-level", "debug"],
     {
       cwd: root,
-      env: { ...process.env, T3CODE_LAN_DISCOVERY: "0" },
       detached: true,
       stdio: ["ignore", "pipe", "pipe", "pipe"],
     },

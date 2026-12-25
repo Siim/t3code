@@ -54,11 +54,11 @@ export class DirectEndpoints extends Context.Service<
 
 // Credentials travel over HTTP; public IPs leak them and hostnames can resolve differently per client.
 // Wildcard binds stay IPv4: the private-network listener check accepts only IPv4 peers.
-export const isAdvertisableAddress = (address: string): boolean =>
+const isAdvertisableAddress = (address: string): boolean =>
   NodeNet.isIPv4(address) && !address.startsWith("127.") && isPrivateNetworkAddress(address);
 
 // macOS utun names need Tailscale's IPv6 range to identify them; WARP shares its IPv4 range.
-export const isTailscaleInterface = (
+const isTailscaleInterface = (
   name: string,
   entries: ReadonlyArray<NodeOS.NetworkInterfaceInfo>,
 ): boolean =>

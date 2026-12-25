@@ -11,7 +11,6 @@ import {
 import {
   clearPendingKeysWhere,
   hasPendingKeys,
-  hasPendingKeysWhere,
   movePendingKeys,
 } from "./components/chat/pendingKeys";
 import {
@@ -5079,75 +5078,29 @@ export function clearBackgroundDraftSubmissionByRef(threadRef: ScopedThreadRef):
   });
 }
 
-function draftKeysInEnvironment(
-  state: {
-    readonly draftThreadsByThreadKey: Readonly<Record<string, { readonly environmentId: string }>>;
-    readonly logicalProjectDraftThreadKeyByLogicalProjectKey: Readonly<Record<string, string>>;
-  },
-  drafts: ReadonlyArray<Readonly<Record<string, unknown>>>,
-  environmentId: EnvironmentId,
-): Set<string> {
-  const keys = new Set<string>();
-  for (const [threadKey, draftThread] of Object.entries(state.draftThreadsByThreadKey)) {
-    if (draftThread.environmentId === environmentId) keys.add(threadKey);
-  }
-  for (const threadKey of drafts.flatMap(Object.keys)) {
-    if (draftKeyBelongsToEnvironment(threadKey, environmentId)) keys.add(threadKey);
-  }
-  for (const [logicalProjectKey, threadKey] of Object.entries(
-    state.logicalProjectDraftThreadKeyByLogicalProjectKey,
-  )) {
-    if (parseScopedProjectKey(logicalProjectKey)?.environmentId === environmentId) {
-      keys.add(threadKey);
-    }
-  }
-  return keys;
-}
-
-/** Whether `clearComposerDraftsEnvironment` would lose something the person wrote, in any tab. */
-export function hasUnsentComposerDrafts(environmentId: EnvironmentId): boolean {
-  const state = useComposerDraftStore.getState();
-  const { draftsByThreadKey, sendingDraftsByThreadKey } = state;
-  const keys = draftKeysInEnvironment(
-    state,
-    [draftsByThreadKey, sendingDraftsByThreadKey],
-    environmentId,
-  );
-  const holdsContent = (key: string) =>
-    composerDraftHasUserContent(draftsByThreadKey[key]) ||
-    composerDraftHasUserContent(sendingDraftsByThreadKey[key]);
-  if ([...keys].some(holdsContent)) return true;
-  if (
-    hasPendingKeysWhere(
-      (draft) => keys.has(draft) || draftKeyBelongsToEnvironment(draft, environmentId),
-    )
-  ) {
-    return true;
-  }
-  let stored;
-  try {
-    stored = readStoredComposerDraftState();
-  } catch {
-    // A failed read can hide drafts saved by other tabs.
-    return true;
-  }
-  if (stored === null) return false;
-  return [...draftKeysInEnvironment(stored, [stored.draftsByThreadKey], environmentId)].some(
-    (key) => {
-      const draft = stored.draftsByThreadKey[key];
-      return draft !== undefined && persistedComposerDraftHasUserContent(draft);
-    },
-  );
-}
-
 export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): void {
-  let removedThreadKeys = new Set<string>();
+  const removedThreadKeys = new Set<string>();
   useComposerDraftStore.setState((state) => {
-    removedThreadKeys = draftKeysInEnvironment(
-      state,
-      [state.draftsByThreadKey, state.sendingDraftsByThreadKey],
-      environmentId,
-    );
+    for (const [threadKey, draftThread] of Object.entries(state.draftThreadsByThreadKey)) {
+      if (draftThread.environmentId === environmentId) {
+        removedThreadKeys.add(threadKey);
+      }
+    }
+    for (const threadKey of [
+      ...Object.keys(state.draftsByThreadKey),
+      ...Object.keys(state.sendingDraftsByThreadKey),
+    ]) {
+      if (draftKeyBelongsToEnvironment(threadKey, environmentId)) {
+        removedThreadKeys.add(threadKey);
+      }
+    }
+    for (const [logicalProjectKey, threadKey] of Object.entries(
+      state.logicalProjectDraftThreadKeyByLogicalProjectKey,
+    )) {
+      if (parseScopedProjectKey(logicalProjectKey)?.environmentId === environmentId) {
+        removedThreadKeys.add(threadKey);
+      }
+    }
 
     const nextLogicalMappings = Object.fromEntries(
       Object.entries(state.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(

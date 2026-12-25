@@ -981,10 +981,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     pids: ReadonlyArray<number>,
     request: number,
   ) {
-    // Started from an agent's shell, this server carries that thread too, but its ports are its own.
-    const threads = yield* readAgentThreads(
-      pids.filter((pid) => pid !== process.pid && !terminalOwners.has(pid)),
-    );
+    const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid)));
     completedAgentScan = request;
     const owners = new Map(terminalOwners);
     for (const [pid, listener] of threads) {

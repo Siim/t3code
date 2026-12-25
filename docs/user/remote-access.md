@@ -38,40 +38,6 @@ By default, any device signed into your T3 Connect account can connect. Turn on 
 
 Free T3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
 
-## Connect the computers on your network
-
-Connect the computers on your home or office network so each can use the others: agents can [delegate work to them](#link-another-environment), and the app on each computer can start threads on the rest. You don't need T3 Connect or a pairing code, and you don't turn on **Network access** or restart anything.
-
-1. Open T3 Code on every computer.
-2. On one of them, choose **Settings → Environments → Connect network** and ask the computers you want.
-3. On each of the others, compare the six-digit code with the one the first computer shows for it. Choose **Allow** only if they are the same.
-4. On the first computer, confirm that the codes matched. A request expires 5 minutes after you ask.
-
-Compare every code on both screens. Anyone on your network can give a computer the same name as yours, and only a matching code shows that your two computers are talking to each other. The code is not a password, so it does no harm if someone else sees it.
-
-- **Full access, both ways**: Unless you choose otherwise, agents on each computer can run commands and change files as you on the others. You can choose less, or one direction only, when you ask and again when you allow. With less than full access, agents can still delegate, but the app can't start threads there.
-- **The whole group**: Computers that you allow together, both ways, are also connected to each other. A computer you add later also joins the computers already connected to the one that asks, if all of them have full access both ways; those are not asked again. Otherwise it is connected only to the one that asked it. The request names every computer it would connect.
-- **Phones**: From a phone you can ask and allow for a computer it is connected to. The phone does not connect to the other computers this way, and neither does `app.t3.codes`. To use them there, add them with T3 Connect or a pairing link.
-- **Computers without a screen**: Run `t3 environment requests` to see who asks and with which code, then `t3 environment allow <code>` or `t3 environment deny <code>`. To ask from there, run `t3 environment discover`, then `t3 environment connect <name>`.
-
-To limit or undo this later, go to **Settings → Environments**:
-
-- **Disconnect** ends access in both directions between two computers, and what came of it: apps that signed in through the connection, and links to other computers made through it. The app on each of the two also removes the other computer, unless you have unsent drafts for it or added it another way as well. Connections to the rest of the group stay until you disconnect those too. If the other computer is off, disconnect there too once it is back. Without a screen, run `t3 environment disconnect <name>`.
-- **Block** on a request refuses every later one from that computer until you choose **Unblock**.
-- A computer you disconnected or blocked comes back only when someone compares a code with it again, never through the rest of the group.
-- Turn off **Visible on your network** to hide a computer. Others can't find or ask it, and it can't ask them, but computers that are already connected keep working. Without a screen, set `"enableLanDiscovery": false` in its `userdata/settings.json`. To stop connected computers as well, start T3 Code with `T3CODE_LAN_DISCOVERY=0`.
-
-### A computer is not found
-
-- Update T3 Code on both computers, and keep both awake with T3 Code running.
-- Put both on the same network. Guest Wi-Fi, and routers with client isolation, keep devices apart.
-- **macOS**: Allow T3 Code in **System Settings → Privacy & Security → Local Network**.
-- **Windows**: Allow T3 Code when Windows Firewall asks, or later in the firewall's list of allowed apps.
-- **Linux**: If a firewall is on, open port 41773 for both TCP and UDP.
-- **WSL, containers and Linux virtual machines**: T3 Code stays off the network there, because it may not be yours. If it is, start T3 Code with `T3CODE_LAN_DISCOVERY=1`.
-
-If the network still keeps them apart, turn on T3 Connect or [Tailscale HTTPS](#tailscale-https) on one of them and [link it with a pairing code](#link-another-environment).
-
 ## Pair over a LAN or private network
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
@@ -132,10 +98,10 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 
 ## Link another environment
 
-Link two T3 Code machines so agents on one can launch, message, delegate to, and manage threads on the other. Computers on the same network can [connect without a pairing code](#connect-the-computers-on-your-network). Otherwise:
+Link two T3 Code machines so agents on one can launch, message, delegate to, and manage threads on the other.
 
 1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
-2. Links you make this way are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
+2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.

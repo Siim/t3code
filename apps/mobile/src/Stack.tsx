@@ -84,7 +84,6 @@ import {
 } from "./features/threads/ThreadRouteScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
-import { LanSheetHost } from "./features/connection/LanSheetHost";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
@@ -1023,12 +1022,7 @@ function GuardedScreenLayout(props: {
       )}
     >
       {props.children}
-      {FULL_SCREEN_MODAL_ROUTES.has(props.route.name) ? (
-        <>
-          <AccountSheetHost />
-          <LanSheetHost />
-        </>
-      ) : null}
+      {FULL_SCREEN_MODAL_ROUTES.has(props.route.name) ? <AccountSheetHost /> : null}
     </RenderErrorBoundary>
   );
 }
@@ -1059,7 +1053,7 @@ registerPresentedRoutes(
   }),
 );
 
-// A full-screen modal takes the root's views out of the window, so it hosts the app-wide sheets.
+// A full-screen modal takes the root's views out of the window, so it hosts the account sheet.
 const FULL_SCREEN_MODAL_ROUTES = new Set(
   Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
     const options = (screen as { readonly options?: { readonly presentation?: string } }).options;

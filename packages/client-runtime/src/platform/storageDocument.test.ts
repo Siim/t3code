@@ -221,11 +221,6 @@ describe("ConnectionCatalogDocument", () => {
       removedEnvironmentIds: [ENVIRONMENT_ID],
     });
     expect(registerConnectionInCatalog(removed, registration).removedEnvironmentIds).toEqual([]);
-
-    // Not the person's choice, so T3 Connect may add the environment back.
-    expect(removeConnectionFromCatalog(registered, ENVIRONMENT_ID, { automatic: true })).toEqual(
-      EMPTY_CONNECTION_CATALOG_DOCUMENT,
-    );
   });
 
   it("stores a DPoP token for a registered relay environment", () => {

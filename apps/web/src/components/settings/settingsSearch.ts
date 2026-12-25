@@ -75,7 +75,6 @@ export interface SettingsSearchItem {
   readonly wslAvailableOnly?: boolean;
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
-  readonly lanOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly deleteOldToolCallsOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
@@ -94,7 +93,6 @@ export interface SettingsSearchAvailability {
   readonly hasThreadAutoSettlement: boolean;
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
-  readonly hasLanEnvironment?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
@@ -1718,17 +1716,6 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "lan-network",
-    lanOnly: true,
-    title: msg("On your network"),
-    to: "/settings/connections",
-    searchTerms: [
-      msg(
-        "connect network lan local wifi nearby computers find visible discovery requests blocked disconnect",
-      ),
-    ],
-  },
-  {
     id: "linked-environments",
     peerLinksOnly: true,
     title: msg("Linked environments"),
@@ -1946,7 +1933,6 @@ export function filterAvailableSettingsSearchItems(
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
-      (!item.lanOnly || availability.hasLanEnvironment === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&

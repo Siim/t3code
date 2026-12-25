@@ -328,8 +328,6 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
-  /** Asks other computers on the environment's network to connect to it. */
-  ConnectNetwork: { readonly environmentId: EnvironmentId };
   Access: undefined;
   AccessPermissions: undefined;
   /** One client, by its row's key; `everywhere` shows it past the Settings filter. */

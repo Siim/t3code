@@ -72,7 +72,6 @@ import {
   deriveEffectiveComposerModelState,
   checkoutPullRequestUrlToLink,
   clearComposerDraftsEnvironment,
-  hasUnsentComposerDrafts,
   composerTargetKey,
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
@@ -1051,35 +1050,6 @@ describe("composerDraftStore project draft thread mapping", () => {
     } finally {
       URL.revokeObjectURL = originalRevokeObjectUrl;
     }
-  });
-
-  it("finds everything unsent that removing an environment would delete", () => {
-    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-    const unsent = () => hasUnsentComposerDrafts(TEST_ENVIRONMENT_ID);
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, localDraftId, { threadId });
-    store.setPrompt(localDraftId, "  ");
-    store.setPrompt(scopeThreadRef(OTHER_TEST_ENVIRONMENT_ID, otherThreadId), "elsewhere");
-    expect(unsent()).toBe(false);
-
-    const drafts = [
-      localDraftId,
-      threadRef,
-      queuedRunEditDraftId(threadRef, "run:local"),
-      questionAttachmentDraftId(TEST_ENVIRONMENT_ID, threadId, "request-1", "question-1"),
-    ];
-    for (const draft of drafts) {
-      store.setPrompt(draft, "unsent");
-      expect(unsent()).toBe(true);
-      store.setPrompt(draft, "");
-      expect(unsent()).toBe(false);
-    }
-
-    store.setPrompt(threadRef, "message being sent");
-    store.clearComposerContent(threadRef, { keepSavedUntil: new Promise(() => {}) });
-    expect(unsent()).toBe(true);
-    clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
-    expect(unsent()).toBe(false);
   });
 
   it("clears an environment's question attachment drafts", () => {

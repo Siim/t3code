@@ -70,7 +70,6 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { connectNetworkEnvironmentIdAtom, openConnectNetwork } from "../../state/lan";
 import { serverEnvironment } from "../../state/server";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -110,7 +109,6 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   appearance: "paintbrush",
   toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
-  connectNetwork: "wifi",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   files: "doc.text",
@@ -322,9 +320,6 @@ export function CommandPalette(props: {
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
-  const networkEnvironmentId = useAtomValue(
-    connectNetworkEnvironmentIdAtom(activeThreadRef?.environmentId ?? draftEnvironmentId),
-  );
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
@@ -420,24 +415,6 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
-    if (networkEnvironmentId !== null) {
-      const environment = savedConnectionsById[networkEnvironmentId]?.environmentLabel;
-      actions.push({
-        key: "connectNetwork",
-        kind: "action",
-        title: gt`Connect your network`,
-        ...(environment === undefined ? {} : { detail: gt`On ${{ environment }}` }),
-        searchTerms: [
-          "lan",
-          "local network",
-          "nearby computers",
-          "add environment",
-          "link environments",
-          "machines",
-        ],
-        run: () => openConnectNetwork(networkEnvironmentId),
-      });
-    }
     if (boringSidebarEnabled !== null) {
       actions.push({
         key: "toggleBoringSidebar",
@@ -625,7 +602,6 @@ export function CommandPalette(props: {
     canMoveThreads,
     canMoveWorkspace,
     navigation,
-    networkEnvironmentId,
     projects,
     sidebarOrderedProjects,
     runCommand,
