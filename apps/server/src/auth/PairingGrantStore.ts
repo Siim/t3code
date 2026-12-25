@@ -40,8 +40,6 @@ export interface BootstrapGrant {
   readonly subject: string;
   readonly label?: string;
   readonly proofKeyThumbprint?: string;
-  /** The stored pairing link it came from; seeded and desktop grants have none. */
-  readonly pairingLinkId?: string;
   readonly expiresAt: DateTime.DateTime;
 }
 
@@ -672,7 +670,6 @@ const make = Effect.gen(function* () {
           ...(consumed.value.proofKeyThumbprint
             ? { proofKeyThumbprint: consumed.value.proofKeyThumbprint }
             : {}),
-          pairingLinkId: consumed.value.id,
           expiresAt: consumed.value.expiresAt,
         } satisfies BootstrapGrant;
       }

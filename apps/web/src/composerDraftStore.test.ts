@@ -72,7 +72,6 @@ import {
   deriveEffectiveComposerModelState,
   checkoutPullRequestUrlToLink,
   clearComposerDraftsEnvironment,
-  hasUnsentComposerDrafts,
   composerTargetKey,
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
@@ -619,6 +618,33 @@ describe("composerDraftStore context persistence", () => {
     }
   });
 
+  // regression: #65349 a desktop crash brought back an older draft Chromium had already committed
+  it("asks the desktop app to commit a draft once it is saved", async () => {
+    const storage = createMemoryStorage();
+    const committed: unknown[] = [];
+    const flushLocalStorage = async () => {
+      committed.push(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY));
+    };
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), { desktopBridge: { flushLocalStorage } }),
+    );
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { useComposerDraftStore: store } = await import("./composerDraftStore");
+      const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("crash-thread"));
+      store.getState().setPrompt(threadRef, "the new text");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(committed.at(-1)).toContain("the new text");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   // regression: #35010 typing a draft in one tab erased drafts another tab saved after it loaded
   it("keeps a draft another tab saved after this tab loaded", async () => {
     const sharedStorage = createMemoryStorage();
@@ -1051,35 +1077,6 @@ describe("composerDraftStore project draft thread mapping", () => {
     } finally {
       URL.revokeObjectURL = originalRevokeObjectUrl;
     }
-  });
-
-  it("finds everything unsent that removing an environment would delete", () => {
-    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-    const unsent = () => hasUnsentComposerDrafts(TEST_ENVIRONMENT_ID);
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, localDraftId, { threadId });
-    store.setPrompt(localDraftId, "  ");
-    store.setPrompt(scopeThreadRef(OTHER_TEST_ENVIRONMENT_ID, otherThreadId), "elsewhere");
-    expect(unsent()).toBe(false);
-
-    const drafts = [
-      localDraftId,
-      threadRef,
-      queuedRunEditDraftId(threadRef, "run:local"),
-      questionAttachmentDraftId(TEST_ENVIRONMENT_ID, threadId, "request-1", "question-1"),
-    ];
-    for (const draft of drafts) {
-      store.setPrompt(draft, "unsent");
-      expect(unsent()).toBe(true);
-      store.setPrompt(draft, "");
-      expect(unsent()).toBe(false);
-    }
-
-    store.setPrompt(threadRef, "message being sent");
-    store.clearComposerContent(threadRef, { keepSavedUntil: new Promise(() => {}) });
-    expect(unsent()).toBe(true);
-    clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
-    expect(unsent()).toBe(false);
   });
 
   it("clears an environment's question attachment drafts", () => {

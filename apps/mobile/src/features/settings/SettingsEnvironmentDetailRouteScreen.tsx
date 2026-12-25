@@ -29,7 +29,6 @@ import { environmentSession, useEnvironmentScope, readEnvironmentScope } from ".
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
-import { LanNetworkSection } from "../connection/LanNetworkSection";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
@@ -261,11 +260,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onPress={() => navigation.navigate("SettingsAccess", { scope: environmentId })}
               />
             </SettingsSection>
-            <LanNetworkSection
-              environmentId={environmentId}
-              environmentLabel={environment.environmentLabel}
-              connected={connected}
-            />
             {outdated ? (
               <OutdatedServerUpdateSection
                 environmentId={environmentId}

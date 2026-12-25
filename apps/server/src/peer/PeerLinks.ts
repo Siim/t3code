@@ -5,10 +5,7 @@ import {
   MCP_PEER_LINK_SOFTWARE_ID,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ExecutionEnvironmentCapabilities,
-  ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts/environment";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import {
@@ -47,7 +44,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as LanForwards from "../lan/LanForwards.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
@@ -116,23 +112,6 @@ export class PeerLinks extends Context.Service<
     readonly linkUnlessLinked: (
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
-    /**
-     * Links a machine whose key a person confirmed. `url` is the forward this process holds for
-     * it, where the local network's encrypted channel starts, and an existing link moves to it,
-     * keeping its other addresses behind it.
-     */
-    readonly linkConfirmed: (input: {
-      readonly environmentId: EnvironmentId;
-      readonly url: string;
-      readonly pairingCode: string;
-      readonly access: AuthMcpClientAccess;
-    }) => Effect.Effect<PeerLink, PeerLinkError>;
-    /** Follows a forward whose port changed. Does nothing when the link has no forward at `from`. */
-    readonly moveAddress: (input: {
-      readonly environmentId: EnvironmentId;
-      readonly from: string;
-      readonly to: string;
-    }) => Effect.Effect<void, PeerLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
     /** The unexpired links' names, from what is stored, without asking any peer. */
     readonly names: Effect.Effect<ReadonlyArray<PeerLinkName>, PeerLinkError>;
@@ -224,32 +203,6 @@ const peerOrigin = (url: string) => {
   return Effect.succeed(parsed.origin);
 };
 
-/**
- * How a local network forward's address is stored: `http://lan:<key id>@127.0.0.1:<port>`. The mark
- * tells it from a loopback address a person added, in every process and after the forward is gone,
- * and names the key of the machine the link's token came from. Fetch refuses an address with a
- * username, so a version without this rule sends nothing there either.
- */
-const FORWARD_MARK = /\/\/lan:([\w-]*)@/;
-const asForward = (origin: string, keyId: string) => origin.replace("//", `//lan:${keyId}@`);
-const forwardKeyOf = (address: string) => FORWARD_MARK.exec(address)?.[1];
-const originOf = (address: string) => address.replace(FORWARD_MARK, "//");
-
-/** Each address once, as a forward's when any of its spellings is one. */
-const distinctAddresses = (addresses: ReadonlyArray<string>) => [
-  ...new Set(
-    addresses.map(
-      (address) =>
-        addresses.find(
-          (other) => forwardKeyOf(other) !== undefined && originOf(other) === originOf(address),
-        ) ?? address,
-    ),
-  ),
-];
-
-const forwardNotOpen = (label: string) =>
-  `The local network connection to ${label} is not open here.`;
-
 /** The system error under a failed connection, such as ECONNREFUSED or ENOTFOUND. */
 const connectionCode = (cause: unknown) =>
   [cause, Predicate.hasProperty(cause, "cause") ? cause.cause : undefined]
@@ -301,7 +254,6 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
-  const heldForwards = yield* LanForwards.LanForwards;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
 
   /** A fresh name for one link's token; the row records it. */
@@ -369,28 +321,11 @@ const make = Effect.gen(function* () {
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
 
-  /**
-   * The stored addresses that may be asked for the peer, and then sent its token. A forward's is
-   * one only while this process holds it for the key the token came from: otherwise any program can
-   * listen there, or a machine that took over the environment ID. `LanChannel` never gives the port
-   * to anyone else later.
-   */
-  const usableUrls = (environmentId: EnvironmentId, addresses: ReadonlyArray<string>) =>
-    addresses.flatMap((address) => {
-      const origin = originOf(address);
-      const held = heldForwards.get(origin);
-      if (held?.keyId !== forwardKeyOf(address)) return [];
-      return held === undefined || held.environmentId === environmentId ? [origin] : [];
-    });
-
-  const storedAddresses = (row: PeerLinkRow) =>
-    decodeUrls(row.urls_json).pipe(Effect.catch(failStorage));
-
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
       environmentId: EnvironmentId.make(row.environment_id),
       label: row.label,
-      urls: (yield* decodeUrls(row.urls_json)).map(originOf),
+      urls: yield* decodeUrls(row.urls_json),
       access: yield* decodeAccess(row.access),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
       // Its token predates link fencing, so the peer would not fence its work:
@@ -416,11 +351,7 @@ const make = Effect.gen(function* () {
 
   /** Signs in to the peer's `/mcp` with a pairing code: register, decide, exchange. */
   const signIn = Effect.fn("PeerLinks.signIn")(
-    function* (
-      origin: string,
-      input: Pick<PeerLinkCreateInput, "access" | "pairingCode">,
-      clientName: string,
-    ) {
+    function* (origin: string, input: PeerLinkCreateInput, clientName: string) {
       const client = yield* clientFor(origin);
       // Only the peer's own refusals are rejections. A dropped connection or
       // an answer this version cannot read is classified below.
@@ -635,38 +566,6 @@ const make = Effect.gen(function* () {
         message: `${primary} answers as ${current.label}, which is already linked at another address. If ${current.label} moved, forget that link first.`,
       });
     }
-    // A forward's address stays one when a person enters it by hand.
-    const known = Option.isSome(row) ? yield* storedAddresses(row.value) : [];
-    const addresses = origins.map((origin) => {
-      const held = heldForwards.get(origin);
-      return held === undefined
-        ? (known.find((address) => originOf(address) === origin) ?? origin)
-        : asForward(origin, held.keyId);
-    });
-    if (!usableUrls(peer.environmentId, addresses).includes(primary)) {
-      return yield* new PeerLinkError({
-        reason: "unreachable",
-        message: forwardNotOpen(peer.label),
-      });
-    }
-    return {
-      link: yield* signInAndSave(input, primary, peer, addresses, false),
-      alreadyLinked: false,
-    };
-  });
-
-  /**
-   * Signs in to `peer` at `primary` and saves the link at `addresses`, in place of an earlier one.
-   * With `keepAddresses`, for a caller that knows who answers at `primary`, the earlier link's
-   * addresses stay behind `addresses`, except a forward, which the new one replaces.
-   */
-  const signInAndSave = Effect.fn("PeerLinks.signInAndSave")(function* (
-    input: Pick<PeerLinkCreateInput, "access" | "pairingCode">,
-    primary: string,
-    peer: ExecutionEnvironmentDescriptor,
-    addresses: ReadonlyArray<string>,
-    keepAddresses: boolean,
-  ) {
     const self = yield* environment.getDescriptor;
     if (peer.environmentId === self.environmentId) {
       return yield* new PeerLinkError({
@@ -682,9 +581,10 @@ const make = Effect.gen(function* () {
     }
     const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);
     const now = yield* DateTime.now;
-    const linked = {
+    const linked: PeerLink = {
       environmentId: peer.environmentId,
       label: peer.label,
+      urls: origins,
       access: input.access,
       linkedAt: now,
       expiresAt: DateTime.add(now, { seconds: issued.expires_in }),
@@ -698,15 +598,9 @@ const make = Effect.gen(function* () {
       .set(secretName, new TextEncoder().encode(issued.access_token))
       .pipe(Effect.catch(failStorage));
     // A token no row names could never be removed.
-    const { previous, urls } = yield* Effect.gen(function* () {
+    const previous = yield* Effect.gen(function* () {
+      const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
       const previous = yield* readRow(peer.environmentId);
-      const kept =
-        keepAddresses && Option.isSome(previous) ? yield* storedAddresses(previous.value) : [];
-      const urls = distinctAddresses([
-        ...addresses,
-        ...kept.filter((address) => forwardKeyOf(address) === undefined),
-      ]);
-      const urlsJson = yield* encodeUrls(urls).pipe(Effect.catch(failStorage));
       yield* sql`
         INSERT INTO peer_environment_links (
           environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
@@ -727,13 +621,8 @@ const make = Effect.gen(function* () {
           last_reached_at = excluded.last_reached_at,
           last_error = NULL
       `.pipe(Effect.catch(failStorage));
-      return { previous, urls };
-    }).pipe(
-      // Addresses read here must still be the link's when they are written back.
-      sql.withTransaction,
-      Effect.catchTags({ SqlError: failStorage }),
-      Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)),
-    );
+      return previous;
+    }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
     // Linking again replaces the old token and ends its session there, as unlinking does.
     // A racing link may leave its own behind; it is unused either way.
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
@@ -744,67 +633,18 @@ const make = Effect.gen(function* () {
       if (Option.isSome(token)) {
         yield* revokeAtPeer(
           peer.environmentId,
-          // Never where only the new link leads: another machine may have taken over the ID.
           previous.value.urls_json,
           new TextDecoder().decode(token.value),
         );
       }
     }
-    return { ...linked, urls: urls.map(originOf) } satisfies PeerLink;
+    return { link: linked, alreadyLinked: false };
   });
 
   const link: PeerLinks["Service"]["link"] = (input) =>
     linkWith(input, false).pipe(Effect.map((result) => result.link));
   const linkUnlessLinked: PeerLinks["Service"]["linkUnlessLinked"] = (input) =>
     linkWith(input, true);
-
-  const linkConfirmed: PeerLinks["Service"]["linkConfirmed"] = Effect.fn("PeerLinks.linkConfirmed")(
-    function* (input) {
-      if (disabled !== undefined) {
-        return yield* new PeerLinkError({ reason: "disabled", message: disabled });
-      }
-      const origin = yield* peerOrigin(input.url);
-      const held = heldForwards.get(origin);
-      if (held?.environmentId !== input.environmentId) {
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: forwardNotOpen(input.environmentId),
-        });
-      }
-      const peer = yield* probe(origin);
-      // Something else may hold the address by now; it must not get the pairing code.
-      if (peer.environmentId !== input.environmentId) {
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: `${origin} answered as another environment, ${peer.label}.`,
-          answeredAs: peer.label,
-        });
-      }
-      return yield* signInAndSave(input, origin, peer, [asForward(origin, held.keyId)], true);
-    },
-  );
-
-  const moveAddress: PeerLinks["Service"]["moveAddress"] = Effect.fn("PeerLinks.moveAddress")(
-    function* (input) {
-      const from = yield* peerOrigin(input.from);
-      const to = yield* peerOrigin(input.to);
-      const row = yield* readRow(input.environmentId);
-      if (Option.isNone(row)) return;
-      const urls = yield* storedAddresses(row.value);
-      const moved = urls.map((url) => {
-        const keyId = originOf(url) === from ? forwardKeyOf(url) : undefined;
-        // The token keeps its key, which may not be the one that the new port leads to.
-        return keyId === undefined ? url : asForward(to, keyId);
-      });
-      const urlsJson = yield* encodeUrls(distinctAddresses(moved)).pipe(Effect.catch(failStorage));
-      yield* sql`
-        UPDATE peer_environment_links SET urls_json = ${urlsJson}
-        WHERE environment_id = ${input.environmentId}
-      `;
-    },
-    sql.withTransaction,
-    Effect.catchTags({ SqlError: failStorage }),
-  );
 
   /** A peer's label follows its machine name, so the link takes the one its own address answers with. */
   const withLabel = (link: PeerLink, label: string) =>
@@ -816,35 +656,32 @@ const make = Effect.gen(function* () {
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
-    row: PeerLinkRow,
+    link: PeerLink,
     now: DateTime.Utc,
-  ): Effect.fn.Return<PeerLinkSummary, PeerLinkError> {
-    const link = yield* toLink(row);
+  ): Effect.fn.Return<PeerLinkSummary> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
-    const urls = usableUrls(link.environmentId, yield* storedAddresses(row));
     // A race over no addresses never settles.
-    if (urls.length === 0) {
-      const lastError = link.urls.length === 0 ? link.lastError : forwardNotOpen(link.label);
-      return { ...link, status: "unreachable", lastError };
-    }
+    if (link.urls.length === 0) return { ...link, status: "unreachable" };
     const answered = yield* Effect.raceAll(
-      urls.map((url) => answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption))),
+      link.urls.map((url) =>
+        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
+      ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
-    const rows = yield* readRows;
+    const links = yield* Effect.forEach(yield* readRows, toLink);
     const now = yield* DateTime.now;
     if (disabled !== undefined) {
-      return (yield* Effect.forEach(rows, toLink)).map((link) => ({
+      return links.map((link) => ({
         ...link,
         status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
         lastError: disabled,
       }));
     }
-    return yield* Effect.forEach(rows, (row) => statusOf(row, now), {
+    return yield* Effect.forEach(links, (link) => statusOf(link, now), {
       concurrency: "unbounded",
     });
   });
@@ -872,7 +709,7 @@ const make = Effect.gen(function* () {
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
     function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
-      const urls = usableUrls(environmentId, yield* decodeUrls(urlsJson));
+      const urls = yield* decodeUrls(urlsJson);
       // A race over no addresses never settles.
       if (urls.length === 0) return false;
       yield* Effect.raceAll(
@@ -974,12 +811,11 @@ const make = Effect.gen(function* () {
       // The token goes only to an address that still answers as this peer,
       // so one that now answers as another machine never receives it. The
       // addresses race, so a silent one never delays one that answers.
-      const urls = usableUrls(environmentId, yield* storedAddresses(row.value));
       const answered =
-        urls.length === 0
+        link.urls.length === 0
           ? Option.none()
           : yield* Effect.raceAll(
-              urls.map((url) =>
+              link.urls.map((url) =>
                 answersAs(url, environmentId).pipe(
                   Effect.flatMap(Effect.fromOption),
                   Effect.map((peer) => ({ url, peer })),
@@ -989,10 +825,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(answered)) {
         return yield* new PeerLinkError({
           reason: "unreachable",
-          message:
-            urls.length === 0 && link.urls.length > 0
-              ? forwardNotOpen(link.label)
-              : `${link.label} did not answer at ${urls.join(", ")}.`,
+          message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
         });
       }
       const { url, peer } = answered.value;
@@ -1041,8 +874,6 @@ const make = Effect.gen(function* () {
     disabled,
     link,
     linkUnlessLinked,
-    linkConfirmed,
-    moveAddress,
     list,
     names,
     get,

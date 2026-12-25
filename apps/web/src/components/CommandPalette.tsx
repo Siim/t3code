@@ -80,7 +80,6 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
-  NetworkIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -294,11 +293,6 @@ import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
-import {
-  connectNetworkEnvironmentIdAtom,
-  namesLanComputerAtom,
-  openConnectNetwork,
-} from "../state/lan";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -620,10 +614,6 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const networkEnvironmentId = useAtomValue(
-    connectNetworkEnvironmentIdAtom(activeCopyThreadOrDraft?.environmentId ?? null),
-  );
-  const namesNetworkEnvironment = useAtomValue(namesLanComputerAtom(networkEnvironmentId));
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2125,31 +2115,6 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (networkEnvironmentId !== null) {
-    const asking = namesNetworkEnvironment
-      ? environments.find(({ environmentId }) => environmentId === networkEnvironmentId)
-      : undefined;
-    actionItems.push({
-      kind: "action",
-      value: "action:connect-network",
-      searchTerms: [
-        "connect your network",
-        "lan",
-        "local network",
-        "nearby computers",
-        "add environment",
-        "link environments",
-        "machines",
-      ],
-      title: gt`Connect your network`,
-      ...(asking === undefined ? {} : { description: gt`Asks from ${{ computer: asking.label }}` }),
-      icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        openConnectNetwork(networkEnvironmentId);
-      },
-    });
-  }
-
   if (workflowsReachable) {
     actionItems.push({
       kind: "action",
@@ -3427,25 +3392,6 @@ function OpenCommandPaletteDialog(props: {
     }
 
     const firstItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
-    if (
-      event.key === "ArrowDown" &&
-      highlightClearedRef.current &&
-      firstItemValue &&
-      !event.nativeEvent.isComposing
-    ) {
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-      event.preventDefault();
-      highlightClearedRef.current = false;
-      highlightItem(firstItemValue);
-      markSearchInteracted();
-      scrollCommandPaletteRowIntoView(
-        resultListRef.current,
-        resultRows.rowIndexByItemIndex[0] ?? 0,
-        true,
-      );
-      return;
-    }
-
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       const highlightedItem = findHighlightedCommandPaletteItem(
@@ -3838,6 +3784,7 @@ function OpenCommandPaletteDialog(props: {
           rows={resultRows.rows}
           listRef={resultListRef}
           highlight={highlight}
+          highlightsFirstRow={autoHighlightsFirstRow}
           pendingItemValue={pendingBrowseItemValue}
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}

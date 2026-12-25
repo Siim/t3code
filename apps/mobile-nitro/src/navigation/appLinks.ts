@@ -87,7 +87,7 @@ export type AppLink =
 export type SettingsLinkScreen =
   | { readonly name: "Settings" }
   | { readonly name: "Environments" }
-  | { readonly name: "Environment" | "ConnectNetwork"; readonly environmentId: string }
+  | { readonly name: "Environment"; readonly environmentId: string }
   | {
       readonly name: "AccessClient";
       readonly clientKey: string;
@@ -105,7 +105,6 @@ export type SettingsLinkScreen =
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
-        | "ConnectNetwork"
         | "AccessPermissions"
         | "AccessClient"
         | "PairingLink"
@@ -122,7 +121,7 @@ export type SettingsLinkScreen =
         | "ProviderSessions"
         | "ProviderVariable"
         | "UsageSource"
-        | "AddUsageSource"
+        | "UsageSourceForm"
         | "TextGenerator"
         | "TextGeneratorForm"
         | "TextGeneratorModels"

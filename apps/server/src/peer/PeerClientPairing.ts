@@ -22,8 +22,6 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import type { LanPeersError } from "../lan/LanPeers.ts";
-import * as LanPeerSessions from "../lan/LanPeerSessions.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
@@ -90,7 +88,6 @@ export class PeerClientPairing extends Context.Service<
 
 const makeIssuer = Effect.gen(function* () {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
-  const lanPeerSessions = yield* LanPeerSessions.LanPeerSessions;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
@@ -117,25 +114,18 @@ const makeIssuer = Effect.gen(function* () {
     const via = caller.label.startsWith(PeerLinks.LINK_CLIENT_NAME_PREFIX)
       ? caller.label.slice(PeerLinks.LINK_CLIENT_NAME_PREFIX.length)
       : caller.label;
-    const failures = {
-      ManagedPolicyRefusedError: (error: { readonly message: string }) =>
-        Effect.fail(new PeerClientPairingRefused({ reason: "policy", message: error.message })),
-      LanPeersError: (cause: LanPeersError) =>
-        Effect.fail(new EnvironmentAuth.ServerAuthPairingLinkCreationError({ cause })),
-    };
+    const refusedByPolicy = (error: { readonly message: string }) =>
+      Effect.fail(new PeerClientPairingRefused({ reason: "policy", message: error.message }));
     if (request.link !== undefined) {
       // A link pairing code, as this machine's own Sharing & access would mint: the full-access
       // caller could mint it by running the CLI here, so no access level is more than it holds.
-      const issued = yield* lanPeerSessions
-        .mintThrough(
+      const issued = yield* auth
+        .issuePairingCredential(
+          { access: request.link.access, purpose: "peer-link", label: `Link · via ${via}` },
+          undefined,
           caller.sessionId,
-          auth.issuePairingCredential(
-            { access: request.link.access, purpose: "peer-link", label: `Link · via ${via}` },
-            undefined,
-            caller.sessionId,
-          ),
         )
-        .pipe(Effect.catchTags(failures));
+        .pipe(Effect.catchTags({ ManagedPolicyRefusedError: refusedByPolicy }));
       return { credential: issued.credential, expiresAt: issued.expiresAt };
     }
     // Never more than the client holds where it asked, nor more than a pairing code grants.
@@ -147,26 +137,21 @@ const makeIssuer = Effect.gen(function* () {
       });
     }
     const clientLabel = Array.from(request.clientLabel).slice(0, CLIENT_LABEL_MAX_LENGTH).join("");
-    const issued = yield* lanPeerSessions
-      .mintThrough(
-        caller.sessionId,
-        auth.createPairingLink({
-          callerSessionId: caller.sessionId,
-          scopes,
-          ttl: CLIENT_PAIRING_TTL,
-          label: `${clientLabel} · via ${via}`,
-        }),
-      )
-      .pipe(Effect.catchTags(failures));
+    const issued = yield* auth
+      .createPairingLink({
+        callerSessionId: caller.sessionId,
+        scopes,
+        ttl: CLIENT_PAIRING_TTL,
+        label: `${clientLabel} · via ${via}`,
+      })
+      .pipe(Effect.catchTags({ ManagedPolicyRefusedError: refusedByPolicy }));
     return { credential: issued.credential, expiresAt: issued.expiresAt };
   });
 
   return PeerClientPairingIssuer.of({ issue });
 });
 
-export const layerIssuer = Layer.effect(PeerClientPairingIssuer, makeIssuer).pipe(
-  Layer.provide(LanPeerSessions.layer),
-);
+export const layerIssuer = Layer.effect(PeerClientPairingIssuer, makeIssuer);
 
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;

@@ -24,6 +24,7 @@ import {
 import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
@@ -63,7 +64,7 @@ export const LINK_ACCESS_CHOICES: ReadonlyArray<{
   },
   ...RUNTIME_MODE_CHOICES.map((choice) => ({ ...choice, access: choice.mode })),
 ];
-export const accessLabel = (access: AuthMcpClientAccess, resolve: MessageResolver) => {
+const accessLabel = (access: AuthMcpClientAccess, resolve: MessageResolver) => {
   const label = LINK_ACCESS_CHOICES.find((choice) => choice.access === access)?.label;
   return label === undefined ? access : resolve(label);
 };
@@ -149,7 +150,12 @@ function PendingLinkRequest(props: {
             : gt`Link ${{ target: linkDestination(item.url) }} to this environment`}
         </Text>
         {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">{item.reason}</Text>
+          <Text
+            className="font-sans text-sm leading-5 text-foreground-muted"
+            style={{ writingDirection: textDirection(item.reason) }}
+          >
+            {withTextDirectionMark(item.reason)}
+          </Text>
         ) : null}
       </View>
       {error !== null ? (

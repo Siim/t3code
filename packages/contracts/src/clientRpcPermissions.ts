@@ -13,7 +13,6 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
-import { LanAnswerInput, LanAskInput } from "./lan.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -113,13 +112,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairClient]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
-  [WS_METHODS.lanAsk]: AuthAccessWriteScope,
-  // The server also asks for the scopes of what each ask offered back, which the input lacks.
-  [WS_METHODS.lanFinish]: AuthAccessWriteScope,
-  [WS_METHODS.lanCancel]: AuthAccessWriteScope,
-  [WS_METHODS.lanAnswer]: AuthAccessWriteScope,
-  [WS_METHODS.lanUnblock]: AuthAccessWriteScope,
-  [WS_METHODS.lanForget]: AuthAccessWriteScope,
   // Moving a thread ends its work here and starts it on the linked environment.
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
@@ -132,8 +124,6 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
-const decodeLanAsk = Schema.decodeUnknownSync(LanAskInput);
-const decodeLanAnswer = Schema.decodeUnknownSync(LanAnswerInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -156,18 +146,6 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
-  }
-  // Letting another machine in takes holding what it gets.
-  if (method === WS_METHODS.lanAsk && input !== undefined) {
-    const { backAccess } = decodeLanAsk(input);
-    return [AuthAccessWriteScope, ...(backAccess === null ? [] : mcpClientScopes(backAccess))];
-  }
-  if (method === WS_METHODS.lanAnswer && input !== undefined) {
-    const { answer } = decodeLanAnswer(input);
-    return [
-      AuthAccessWriteScope,
-      ...(answer.type === "allow" ? mcpClientScopes(answer.access) : []),
-    ];
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];

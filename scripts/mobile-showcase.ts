@@ -645,7 +645,6 @@ function startShowcaseServer(
         ...NodeProcess.env,
         PATH: `${labelProbeDirectory}:${NodeProcess.env.PATH ?? ""}`,
         SHELL: shellPath,
-        T3CODE_LAN_DISCOVERY: "0",
       },
     },
   );

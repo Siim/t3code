@@ -28,7 +28,6 @@ import { AccessPermissionsScreen, AccessScreen } from "./AccessScreen.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
-import { ConnectNetworkScreen } from "./ConnectNetworkScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
@@ -38,7 +37,7 @@ import {
   TextGeneratorModelsScreen,
   TextGeneratorScreen,
 } from "./TextGeneratorScreens.tsx";
-import { AddUsageSourceScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
+import { UsageSourceFormScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
@@ -149,11 +148,6 @@ export function SettingsTab() {
         name="Environment"
         component={StandardEnvironmentScreen}
         options={{ title: m(msg("Environment")) }}
-      />
-      <SettingsStack.Screen
-        name="ConnectNetwork"
-        component={ConnectNetworkScreen}
-        options={{ title: m(msg("Connect network")) }}
       />
       <SettingsStack.Screen
         name="Access"
@@ -331,8 +325,8 @@ export function SettingsTab() {
         options={{ title: m(msg("Usage source")) }}
       />
       <SettingsStack.Screen
-        name="AddUsageSource"
-        component={AddUsageSourceScreen}
+        name="UsageSourceForm"
+        component={UsageSourceFormScreen}
         options={{ title: m(msg("Add usage source")) }}
       />
       <SettingsStack.Screen

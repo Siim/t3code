@@ -33,10 +33,6 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   a manual step. It never adds a T3 Connect route to an environment saved over another route. The
   catalog records each removal so a removed environment is not saved again; registering it by hand
   or the sign-out cleanup forgets the record.
-- When a local network connection ends, the app drops that route by itself (`automatic` in
-  `removeRoute`). It must not delete what a person wrote: an environment with no other route stays,
-  dead route included, while it holds unsent drafts. Otherwise it is removed without a record,
-  because nobody chose to keep it out.
 
 ## HTTP authorization vs. socket lifetime
 
@@ -96,7 +92,7 @@ active connections stay manageable without extending the credential's lifetime.
   and skips a thread that has a reader or a resume snapshot: that state, not the saved copy, seeds
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
   store refused could be written over a newer copy. The store replaces only an absent or older
-  copy, checked at the write, because another tab can save in between.
+  copy, or one with another `eventLogId`, checked at the write, because another tab can save in between.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.

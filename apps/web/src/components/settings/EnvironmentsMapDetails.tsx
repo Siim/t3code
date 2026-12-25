@@ -20,7 +20,6 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { retryClerkLoad } from "../clerk/clerkLoadFailure";
-import { useLinkAddressText } from "../lan/useLinkAddressText";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
@@ -321,8 +320,6 @@ function LinkButton({
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const attention = linkNeedsAttention(edge.health);
-  const addressText = useLinkAddressText(edge.sourceEnvironmentId);
-  const [address] = edge.link.urls;
   return (
     <li>
       <button
@@ -338,7 +335,7 @@ function LinkButton({
           {m(accessConfig[edge.link.access].label)}
         </span>
         <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
-          {address === undefined ? null : addressText(address)}
+          {edge.link.urls[0]}
         </span>
         <span
           className={cn(
@@ -433,7 +430,7 @@ function StackDetails({
                     other: part`${n} links in`,
                   },
                 )}`,
-          address: worst?.link.urls[0] ?? node.address,
+          address: node.address,
           worst: worst ?? null,
         },
       ];
@@ -566,7 +563,6 @@ function MemberButton({
   const gt = useGT();
   const { worst } = member;
   const attention = worst !== null && linkNeedsAttention(worst.health);
-  const addressText = useLinkAddressText(worst?.sourceEnvironmentId ?? null);
   return (
     <button
       type="button"
@@ -579,7 +575,7 @@ function MemberButton({
       </span>
       <span className="truncate text-foreground/80">{member.detail}</span>
       <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
-        {member.address === null ? null : addressText(member.address)}
+        {member.address}
       </span>
       {worst === null ? (
         <span />
@@ -861,7 +857,6 @@ function LinkDetails({
     peerLinkEnvironment.unlink.permissionAtom(edge.sourceEnvironmentId),
   );
   const { busy, forget } = useForgetPeerLink(edge.sourceEnvironmentId, link);
-  const addressText = useLinkAddressText(edge.sourceEnvironmentId);
   const access = accessConfig[link.access];
   const when = (value: DateTime.Utc) =>
     formatAccessTimestamp(DateTime.formatIso(value), timestampFormat);
@@ -935,7 +930,7 @@ function LinkDetails({
         <dd className="min-w-0 font-mono text-2xs break-all text-foreground">
           {link.urls.map((url) => (
             <span key={url} className="block">
-              {addressText(url)}
+              {url}
             </span>
           ))}
         </dd>

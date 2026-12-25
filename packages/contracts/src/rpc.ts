@@ -23,16 +23,6 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
-  LanAnswerInput,
-  LanAskInput,
-  LanCancelInput,
-  LanError,
-  LanFinishInput,
-  LanForgetInput,
-  LanSnapshot,
-  LanUnblockInput,
-} from "./lan.ts";
-import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -688,13 +678,6 @@ export const WS_METHODS = {
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
-  lanSubscribe: "lan.subscribe",
-  lanAsk: "lan.ask",
-  lanFinish: "lan.finish",
-  lanCancel: "lan.cancel",
-  lanAnswer: "lan.answer",
-  lanUnblock: "lan.unblock",
-  lanForget: "lan.forget",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1203,44 +1186,6 @@ const WsPeerLinksPairLinkRpc = Rpc.make(WS_METHODS.peerLinksPairLink, {
 const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, {
   payload: PeerLinkRequestAnswerInput,
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
-});
-
-/** Machines on the local network, requests both ways, and those connected; the whole state each time. */
-const WsLanSubscribeRpc = Rpc.make(WS_METHODS.lanSubscribe, {
-  payload: Schema.Struct({}),
-  success: LanSnapshot,
-  error: EnvironmentAuthorizationError,
-  stream: true,
-});
-
-const WsLanAskRpc = Rpc.make(WS_METHODS.lanAsk, {
-  payload: LanAskInput,
-  error: Schema.Union([LanError, EnvironmentAuthorizationError]),
-});
-
-const WsLanFinishRpc = Rpc.make(WS_METHODS.lanFinish, {
-  payload: LanFinishInput,
-  error: Schema.Union([LanError, EnvironmentAuthorizationError]),
-});
-
-const WsLanCancelRpc = Rpc.make(WS_METHODS.lanCancel, {
-  payload: LanCancelInput,
-  error: Schema.Union([LanError, EnvironmentAuthorizationError]),
-});
-
-const WsLanAnswerRpc = Rpc.make(WS_METHODS.lanAnswer, {
-  payload: LanAnswerInput,
-  error: Schema.Union([LanError, EnvironmentAuthorizationError]),
-});
-
-const WsLanUnblockRpc = Rpc.make(WS_METHODS.lanUnblock, {
-  payload: LanUnblockInput,
-  error: Schema.Union([LanError, EnvironmentAuthorizationError]),
-});
-
-const WsLanForgetRpc = Rpc.make(WS_METHODS.lanForget, {
-  payload: LanForgetInput,
-  error: Schema.Union([LanError, EnvironmentAuthorizationError]),
 });
 
 // No in-tree caller; installed Swift TestFlight builds still request it.
@@ -2914,13 +2859,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksThreadItemRpc,
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
-  WsLanSubscribeRpc,
-  WsLanAskRpc,
-  WsLanFinishRpc,
-  WsLanCancelRpc,
-  WsLanAnswerRpc,
-  WsLanUnblockRpc,
-  WsLanForgetRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
