@@ -3,6 +3,7 @@ import {
   AuthMcpRegistrationError,
   AuthMcpTokenError,
   MCP_PEER_LINK_SOFTWARE_ID,
+  splitLinkCode,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
@@ -39,7 +40,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost, isReadableOnNetwork } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -88,6 +89,8 @@ export interface ResolvedPeerLink {
   readonly token: string;
   /** What the peer said it can do when it answered. */
   readonly capabilities: ExecutionEnvironmentCapabilities;
+  /** The client to call `url` with. It checks who answers there. */
+  readonly httpClient: HttpClient.HttpClient;
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
@@ -173,11 +176,26 @@ const failStorage = (cause: unknown) =>
   );
 
 /**
- * The base URL a peer is reached at, normalised to its origin. The pairing
- * code and then the link's token travel to it, so plain http is accepted only
- * where the network already encrypts: this machine, or a Tailscale address.
+ * What people and clients see of a stored address. One that is only used with the key after its
+ * `#` shows as the plain http address it was given as, since nobody else can open it over https.
  */
-const peerOrigin = (url: string) => {
+const shownAddress = (address: string) => {
+  const { hash, hostname, origin, port } = new URL(address);
+  return hash ? new URL(`http://${hostname}:${port || 443}`).origin : origin;
+};
+
+const shownLink = <Link extends PeerLink>(link: Link): Link => ({
+  ...link,
+  urls: link.urls.map(shownAddress),
+});
+
+/**
+ * The address a peer is reached at, as stored: its origin. The pairing code and then the link's
+ * token travel to it, so plain http is accepted only where the network already encrypts: this
+ * machine, or a Tailscale address. Any other becomes https with the key a link code names, which
+ * stays in the address, so the token never goes to another key.
+ */
+const peerAddress = (url: string, pin: string | undefined) => {
   const parsed = URL.parse(url);
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
     return Effect.fail(
@@ -188,15 +206,14 @@ const peerOrigin = (url: string) => {
       }),
     );
   }
-  if (
-    parsed.protocol === "http:" &&
-    !isLocalLoopbackHost(parsed.hostname) &&
-    !isTailnetHost(parsed.hostname)
-  ) {
+  if (isReadableOnNetwork(parsed)) {
+    if (pin !== undefined) {
+      return Effect.succeed(`https://${parsed.hostname}:${parsed.port || 80}/#${pin}`);
+    }
     return Effect.fail(
       new PeerLinkError({
         reason: "unreachable",
-        message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+        message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Update T3 Code there, then link again with the whole code from its Sharing & access or the link code \`t3 pair\` prints there. Its https or Tailscale address also works.`,
       }),
     );
   }
@@ -211,14 +228,19 @@ const connectionCode = (cause: unknown) =>
 
 /** Why `origin` did not answer as T3 Code, short enough for a toast. Never echoes a body. */
 const probeFailure = (
-  origin: string,
+  address: string,
   error: HttpClientError.HttpClientError | Schema.SchemaError | Cause.TimeoutError,
   timeout: Duration.Duration,
 ) => {
+  const origin = shownAddress(address);
   const unreachable = (message: string) => new PeerLinkError({ reason: "unreachable", message });
   const certificate = certificateErrorCode(error);
   if (certificate !== undefined) {
-    return unreachable(`${origin} presented a certificate this machine rejected (${certificate}).`);
+    return unreachable(
+      new URL(address).hash
+        ? `Another computer answers at ${origin}, not the one this code is from. Check the address and link again.`
+        : `${origin} presented a certificate this machine rejected (${certificate}).`,
+    );
   }
   if (Cause.isTimeoutError(error)) {
     return unreachable(`${origin} did not answer within ${Duration.toSeconds(timeout)} seconds.`);
@@ -262,7 +284,7 @@ const make = Effect.gen(function* () {
     Effect.orDie,
   );
 
-  // Only the origin `peerOrigin` checked may receive a pairing code or token:
+  // Only the address `peerAddress` checked may receive a pairing code or token:
   // a redirect could forward them anywhere, including plain http.
   // Their connections look names up through the peer gate, so names the resolver does not
   // answer cannot hold up other outbound requests.
@@ -279,26 +301,32 @@ const make = Effect.gen(function* () {
       (resolver) => Effect.sync(resolver.close),
     ));
   const peerNames = PeerNameLookup.make(peerNameResolver, () => clock.currentTimeMillisUnsafe());
-  const peerFetch = yield* Effect.acquireRelease(
-    Effect.sync(() => PeerNameLookup.makeFetch(peerNames.lookup)),
-    (made) => Effect.promise(() => made.close()),
+  // One for each key, so a connection to one peer never serves another at the same address.
+  const peerFetches = new Map<string, ReturnType<typeof PeerNameLookup.makeFetch>>();
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach(peerFetches.values(), ({ close }) => Effect.promise(close), { discard: true }),
   );
-  const peerHttpClient = HttpClient.transform(httpClient, (response) =>
-    response.pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch),
-    ),
-  );
+  const peerHttpClient = (address: string) => {
+    const pin = new URL(address).hash.slice(1);
+    const peerFetch =
+      peerFetches.get(pin) ?? PeerNameLookup.makeFetch(peerNames.lookup, undefined, pin);
+    peerFetches.set(pin, peerFetch);
+    return HttpClient.transform(httpClient, (response) =>
+      response.pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch),
+      ),
+    );
+  };
 
-  const clientFor = (origin: string) =>
-    HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
-      Effect.provideService(HttpClient.HttpClient, peerHttpClient),
+  const clientFor = (address: string) =>
+    HttpApiClient.make(PeerHttpApi, { baseUrl: new URL(address).origin }).pipe(
+      Effect.provideService(HttpClient.HttpClient, peerHttpClient(address)),
     );
 
-  /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
-  const probe = (origin: string) => {
-    const timeout = probeTimeout(origin);
-    return clientFor(origin).pipe(
+  /** The environment answering at `address`, or why nothing there answers as T3 Code. */
+  const probe = (address: string, timeout = probeTimeout(address)) =>
+    clientFor(address).pipe(
       Effect.flatMap((client) => client.metadata.descriptor()),
       // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
       Effect.retry({
@@ -308,9 +336,8 @@ const make = Effect.gen(function* () {
       }),
       Effect.timeout(timeout),
       // No cause: a decode error can carry the response body to the client.
-      Effect.mapError((error) => probeFailure(origin, error, timeout)),
+      Effect.mapError((error) => probeFailure(address, error, timeout)),
     );
-  };
 
   /** Whether `url` answers as `environmentId`, counting any failure as no. */
   const answersAs = Effect.fn("PeerLinks.answersAs")(function* (
@@ -351,8 +378,9 @@ const make = Effect.gen(function* () {
 
   /** Signs in to the peer's `/mcp` with a pairing code: register, decide, exchange. */
   const signIn = Effect.fn("PeerLinks.signIn")(
-    function* (origin: string, input: PeerLinkCreateInput, clientName: string) {
-      const client = yield* clientFor(origin);
+    function* (address: string, input: PeerLinkCreateInput, clientName: string) {
+      const { code: pairingCode } = splitLinkCode(input.pairingCode);
+      const client = yield* clientFor(address);
       // Only the peer's own refusals are rejections. A dropped connection or
       // an answer this version cannot read is classified below.
       const registered = yield* client.mcpOAuth
@@ -379,7 +407,7 @@ const make = Effect.gen(function* () {
         yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)).pipe(Effect.orDie),
       );
       const state = Base64Url.encode(yield* random.randomBytes(16));
-      const resource = `${origin}/mcp`;
+      const resource = `${new URL(address).origin}/mcp`;
       const decided = yield* client.mcpOAuth
         .decision({
           headers: {},
@@ -393,7 +421,7 @@ const make = Effect.gen(function* () {
               state: Redacted.make(state),
               resource,
             },
-            decision: { _tag: "pairing-code", access: input.access, code: input.pairingCode },
+            decision: { _tag: "pairing-code", access: input.access, code: pairingCode },
           },
         })
         .pipe(
@@ -408,7 +436,7 @@ const make = Effect.gen(function* () {
       if (redirect === null) {
         return yield* new PeerLinkError({
           reason: "incompatible",
-          message: `${origin} answered the sign-in with an address this version cannot read. Update both environments.`,
+          message: `${shownAddress(address)} answered the sign-in with an address this version cannot read. Update both environments.`,
         });
       }
       const code = redirect.searchParams.get("code");
@@ -442,7 +470,7 @@ const make = Effect.gen(function* () {
           ),
         );
     },
-    (effect, origin) =>
+    (effect, address) =>
       effect.pipe(
         // Endpoint errors are mapped above; what is left is the transport or an
         // answer this version cannot decode.
@@ -451,7 +479,7 @@ const make = Effect.gen(function* () {
             Effect.fail(
               new PeerLinkError({
                 reason: "incompatible",
-                message: `${origin} answered in a shape this version does not understand. Update both environments.`,
+                message: `${shownAddress(address)} answered in a shape this version does not understand. Update both environments.`,
                 cause,
               }),
             ),
@@ -459,7 +487,7 @@ const make = Effect.gen(function* () {
             Effect.fail(
               new PeerLinkError({
                 reason: "unreachable",
-                message: `${origin} stopped answering while linking.`,
+                message: `${shownAddress(address)} stopped answering while linking.`,
                 cause,
               }),
             ),
@@ -477,12 +505,14 @@ const make = Effect.gen(function* () {
     urls: ReadonlyArray<string>,
     environmentId: EnvironmentId,
     name: string,
+    pin: string | undefined,
   ) {
     const checked = yield* Effect.forEach(
       urls,
       (url) =>
         Effect.gen(function* () {
-          const origin = yield* peerOrigin(url);
+          const address = yield* peerAddress(url, pin);
+          const origin = shownAddress(address);
           // Loopback is this machine, where anything may answer as the one picked.
           if (isOwnLoopback(new URL(origin).hostname)) {
             return yield* new PeerLinkError({
@@ -490,7 +520,9 @@ const make = Effect.gen(function* () {
               message: `${origin} is this machine, not ${name}.`,
             });
           }
-          const descriptor = yield* probe(origin);
+          // A LAN address must not hold up the others when this machine is on another network.
+          const isOneOfMany = urls.length > 1 && new URL(address).hash !== "";
+          const descriptor = yield* probe(address, isOneOfMany ? LIST_PROBE_TIMEOUT : undefined);
           if (descriptor.environmentId !== environmentId) {
             return yield* new PeerLinkError({
               reason: "unreachable",
@@ -498,7 +530,7 @@ const make = Effect.gen(function* () {
               answeredAs: descriptor.label,
             });
           }
-          return { origin, descriptor };
+          return { address, descriptor };
         }).pipe(Effect.result),
       { concurrency: "unbounded" },
     );
@@ -518,15 +550,18 @@ const make = Effect.gen(function* () {
       });
     }
     // Each address is kept once, even when two spellings share an origin.
-    const origins = [...new Set(matching.map((found) => found.origin))];
-    return { primary: first.origin, peer: first.descriptor, origins };
+    const addresses = [...new Set(matching.map((found) => found.address))];
+    return { primary: first.address, peer: first.descriptor, addresses };
   });
 
   /** The peer at `url`, with every address checked for credentials first. */
-  const answeringAt = Effect.fn("PeerLinks.answeringAt")(function* (urls: ReadonlyArray<string>) {
-    const origins = yield* Effect.forEach(urls, peerOrigin);
-    const primary = origins[0]!;
-    return { primary, peer: yield* probe(primary), origins };
+  const answeringAt = Effect.fn("PeerLinks.answeringAt")(function* (
+    urls: ReadonlyArray<string>,
+    pin: string | undefined,
+  ) {
+    const addresses = yield* Effect.forEach(urls, (url) => peerAddress(url, pin));
+    const primary = addresses[0]!;
+    return { primary, peer: yield* probe(primary), addresses };
   });
 
   const linkWith = Effect.fn("PeerLinks.link")(function* (
@@ -537,15 +572,17 @@ const make = Effect.gen(function* () {
       return yield* new PeerLinkError({ reason: "disabled", message: disabled });
     }
     const urls = [input.url, ...(input.alternateUrls ?? [])];
+    const { pin } = splitLinkCode(input.pairingCode);
     // The user picked a machine: link through the addresses that answer as
     // it, so one that now answers as another never receives the pairing code.
-    const { primary, peer, origins } =
+    const { primary, peer, addresses } =
       input.expectedEnvironmentId === undefined
-        ? yield* answeringAt(urls)
+        ? yield* answeringAt(urls, pin)
         : yield* answeringAs(
             urls,
             input.expectedEnvironmentId,
             input.expectedLabel ?? input.expectedEnvironmentId,
+            pin,
           );
     const row = yield* readRow(peer.environmentId);
     const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
@@ -553,7 +590,8 @@ const make = Effect.gen(function* () {
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
         ? stored
         : undefined;
-    if (keepLinked && current !== undefined) return { link: current, alreadyLinked: true };
+    if (keepLinked && current !== undefined)
+      return { link: shownLink(current), alreadyLinked: true };
     // Anything can answer as a linked machine, so an address alone renews its
     // link only where the link already reaches it, and never moves it.
     if (
@@ -563,7 +601,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new PeerLinkError({
         reason: "pairing_rejected",
-        message: `${primary} answers as ${current.label}, which is already linked at another address. If ${current.label} moved, forget that link first.`,
+        message: `${shownAddress(primary)} answers as ${current.label}, which is already linked at another address. If ${current.label} moved, forget that link first.`,
       });
     }
     const self = yield* environment.getDescriptor;
@@ -584,7 +622,7 @@ const make = Effect.gen(function* () {
     const linked: PeerLink = {
       environmentId: peer.environmentId,
       label: peer.label,
-      urls: origins,
+      urls: addresses,
       access: input.access,
       linkedAt: now,
       expiresAt: DateTime.add(now, { seconds: issued.expires_in }),
@@ -599,7 +637,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catch(failStorage));
     // A token no row names could never be removed.
     const previous = yield* Effect.gen(function* () {
-      const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
+      const urlsJson = yield* encodeUrls(addresses).pipe(Effect.catch(failStorage));
       const previous = yield* readRow(peer.environmentId);
       yield* sql`
         INSERT INTO peer_environment_links (
@@ -638,7 +676,7 @@ const make = Effect.gen(function* () {
         );
       }
     }
-    return { link: linked, alreadyLinked: false };
+    return { link: shownLink(linked), alreadyLinked: false };
   });
 
   const link: PeerLinks["Service"]["link"] = (input) =>
@@ -676,14 +714,15 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     if (disabled !== undefined) {
       return links.map((link) => ({
-        ...link,
+        ...shownLink(link),
         status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
         lastError: disabled,
       }));
     }
-    return yield* Effect.forEach(links, (link) => statusOf(link, now), {
+    const listed = yield* Effect.forEach(links, (link) => statusOf(link, now), {
       concurrency: "unbounded",
     });
+    return listed.map(shownLink);
   });
 
   const names: PeerLinks["Service"]["names"] = Effect.gen(function* () {
@@ -701,7 +740,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeedNone,
-          onSome: (row) => Effect.asSome(toLink(row)),
+          onSome: (row) => Effect.asSome(toLink(row).pipe(Effect.map(shownLink))),
         }),
       ),
     );
@@ -825,7 +864,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(answered)) {
         return yield* new PeerLinkError({
           reason: "unreachable",
-          message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
+          message: `${link.label} did not answer at ${link.urls.map(shownAddress).join(", ")}.`,
         });
       }
       const { url, peer } = answered.value;
@@ -838,10 +877,11 @@ const make = Effect.gen(function* () {
         });
       }
       return {
-        link: yield* withLabel(link, peer.label),
-        url,
+        link: shownLink(yield* withLabel(link, peer.label)),
+        url: new URL(url).origin,
         token: new TextDecoder().decode(stored.value),
         capabilities: peer.capabilities,
+        httpClient: new URL(url).hash ? peerHttpClient(url) : httpClient,
       };
     },
   );

@@ -592,6 +592,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           purpose: "peer-link",
         });
         expect(pairing.purpose).toBe("peer-link");
+        // It names this server's key, and everything below still takes it whole.
+        expect(pairing.credential).toMatch(/^[A-Z2-9]{12}\.[\w-]{44}$/);
 
         const ordinarySession = yield* serverAuth
           .exchangeBootstrapCredentialForAccessToken(pairing.credential, undefined, requestMetadata)

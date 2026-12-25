@@ -52,6 +52,7 @@ import {
   keepIdleConnections,
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
+import { acceptEncryptedConnections, loadIdentity } from "./encryptedConnections.ts";
 import { claimLoopback, needsLoopbackClaim } from "./loopbackClaim.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
@@ -428,6 +429,7 @@ const layerHttpServer = Layer.unwrap(
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
+    const identity = yield* loadIdentity;
     let httpServer: NodeHttp.Server | undefined;
     const layerListen = NodeHttpServer.layer(
       () => {
@@ -437,6 +439,7 @@ const layerHttpServer = Layer.unwrap(
           ),
           () => Ref.getUnsafe(migrationProgress.current),
         );
+        if (identity) acceptEncryptedConnections(server, identity);
         if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
         }
@@ -467,6 +470,7 @@ const layerHttpServer = Layer.unwrap(
   }),
 ).pipe(
   Layer.provide(ManagedPolicy.layer),
+  Layer.provide(ServerSecretStore.layer),
   // NodeHttpServer.layer also outputs NodeServices, whose spawner would shadow the wrapped one.
   (layer) => ProcessLauncher.layerServer.pipe(Layer.provideMerge(layer)),
 );

@@ -44,6 +44,17 @@ side lists and revokes it in Sharing & access like any other session, and owns i
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
+- **A LAN `http://` address is linked only over TLS pinned to the peer's key.** No certificate
+  authority vouches for such an address, so the server answers TLS on the same port with
+  [its own key](../../apps/server/src/encryptedConnections.ts), and its pairing codes carry the
+  public key as the pin. The pin is stored in the link's address: the token is never used without it,
+  and an older build refuses the certificate instead of sending the token in clear. System trust does
+  not count there, or an inspecting proxy whose root this machine trusts could take both.
+- **Connection filters must run at accept.** The TLS wrapper takes Node's own `connection` listener
+  off the server and calls it directly, so the private-network filter never waits for a first byte
+  and TLS cannot nest.
+- **The app's own connections are not covered.** Where an app uses plain http, a listener can read
+  the one-time code and spend it first, and whoever can alter that traffic can replace the pin.
 
 ## Hosted web is a client
 

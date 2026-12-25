@@ -13,10 +13,11 @@ import {
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
@@ -156,6 +157,31 @@ it.effect(
         expect(late._tag).toBe("ServerAuthInvalidCredentialError");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a client gets no code for an address where others on the network could read it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox();
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const phone = yield* a.client(AuthStandardClientScopes);
+      const link = Option.getOrThrow(yield* a.links.get(box.environmentId));
+      const requestAt = (...urls: ReadonlyArray<string>) => {
+        vi.spyOn(a.links, "get").mockReturnValue(Effect.succeedSome({ ...link, urls }));
+        return a.pairing.request({ environmentId: box.environmentId }, phone);
+      };
+
+      const lan = "http://192.168.1.20:3773";
+      expect(yield* requestAt(lan)).toMatchObject({ type: "unsupported", urls: [lan] });
+      expect(yield* b.auth.listPairingLinks()).toEqual([]);
+      const encrypted = "https://box.example";
+      expect(yield* requestAt(lan, encrypted)).toMatchObject({
+        type: "credential",
+        urls: [encrypted],
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect.each(["auto"] as const)(

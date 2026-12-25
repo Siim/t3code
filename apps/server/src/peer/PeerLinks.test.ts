@@ -1,3 +1,7 @@
+// The peer at a LAN address is a real Node server that takes TLS.
+// oxlint-disable effecttsgo/node-builtin-import
+import * as NodeHttp from "node:http";
+
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -23,6 +27,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { acceptEncryptedConnections, identityFrom, loadIdentity } from "../encryptedConnections.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -566,11 +571,12 @@ it.effect(
           .pipe(Effect.flip);
         expect(unfenced.reason).toBe("incompatible");
 
-        // Plain http to a LAN address would carry the code and token in clear.
+        // Without the key of that machine, plain http to a LAN address would carry both in clear.
+        const [bareCode = ""] = pairing.credential.split(".");
         const lan = yield* a.links
           .link({
             url: "http://192.168.1.20:3773",
-            pairingCode: pairing.credential,
+            pairingCode: bareCode,
             access: "auto",
           })
           .pipe(Effect.flip);
@@ -579,7 +585,7 @@ it.effect(
           .link({
             url: b.url,
             alternateUrls: ["http://192.168.1.20:3773"],
-            pairingCode: pairing.credential,
+            pairingCode: bareCode,
             access: "auto",
           })
           .pipe(Effect.flip);
@@ -594,6 +600,57 @@ it.effect(
         expect(yield* linkedSessions(b)).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("links a LAN address encrypted, and only ever to the key its pairing code names", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const real = NodeHttp.createServer();
+      const layerReal = NodeHttpServer.layer(() => real, { host: "127.0.0.1", port: 0 });
+      const b = yield* serveB(box).pipe(Effect.provide(yield* Layer.build(layerReal)));
+      const identity = yield* loadIdentity.pipe(
+        Effect.provideService(ServerSecretStore.ServerSecretStore, b.secrets),
+      );
+      acceptEncryptedConnections(real, identity!);
+      // Answers as Box with a key of its own.
+      const received: Array<string> = [];
+      const other = NodeHttp.createServer((request, response) => {
+        received.push(request.url ?? "");
+        response.setHeader("content-type", "application/json").end(JSON.stringify(box));
+      });
+      const otherIdentity = identityFrom(new Uint8Array(32).fill(7));
+      acceptEncryptedConnections(other, otherIdentity);
+      const layerOther = NodeHttpServer.layer(() => other, { host: "127.0.0.1", port: 0 });
+      const { address } = Context.get(yield* Layer.build(layerOther), HttpServer.HttpServer);
+      const otherPort = address._tag === "InetAddressV4" ? address.port : 0;
+
+      const a = yield* makeA(laptop).pipe(
+        Effect.provideService(PeerNameLookup.Resolver, {
+          concurrent: 1,
+          lookup: () => Promise.resolve(LOOPBACK),
+        }),
+      );
+      const { credential: pairingCode } = yield* b.auth.issuePairingCredential();
+      const url = underName(b, "box.lan");
+      const otherCode = pairingCode.replace(/\..*/, `.${otherIdentity.pin}`);
+      const refused = yield* a.links
+        .link({ url, pairingCode: otherCode, access: "auto" })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain(`Another computer answers at ${url}`);
+
+      const linked = yield* a.links.link({ url, pairingCode, access: "auto" });
+      expect(linked.urls).toEqual([url]);
+      expect((yield* probe(a)).caller).toContain("Laptop");
+      expect((yield* a.links.list)[0]).toMatchObject({ urls: [url], status: "reachable" });
+
+      yield* a.sql`
+        UPDATE peer_environment_links
+        SET urls_json = replace(urls_json, ${new URL(url).port}, ${String(otherPort)})
+      `;
+      expect((yield* probe(a).pipe(Effect.flip)).message).toContain("did not answer at");
+      expect(received).toEqual([]);
+    }),
+  ),
 );
 
 it.effect(

@@ -18,7 +18,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { AuthAccessWriteScope, splitLinkCode } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { Image, Text, View } from "nitro-ui-renderer";
@@ -103,12 +103,12 @@ export function PairingLinkDetails(props: {
         <View layout={{ alignItems: "center", gap: 12 }}>
           {option === null ? null : <PairingQrCode url={option.url} />}
           <Pressable
-            accessibilityTitle={`${m(msg("Copy code"))}, ${credential}`}
+            accessibilityTitle={`${m(msg("Copy code"))}, ${splitLinkCode(credential).code}`}
             onPress={() => copyText(credential)}
             layout={{ minHeight: 44, justifyContent: "center" }}
           >
             <Text font={monoFont} fontSize={24} color={theme.foreground} numberOfLines={1}>
-              {credential}
+              {splitLinkCode(credential).code}
             </Text>
           </Pressable>
           {option === null ? (

@@ -10,6 +10,7 @@ import {
   type PeerLinkLinkPairingInput,
   PeerLinkError,
 } from "@t3tools/contracts/peerLink";
+import { isReadableOnNetwork } from "@t3tools/shared/hostClassification";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -156,7 +157,6 @@ export const layerIssuer = Layer.effect(PeerClientPairingIssuer, makeIssuer);
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
-  const httpClient = yield* HttpClient.HttpClient;
 
   /** What this environment's Connections calls the client that asked. */
   const clientLabelOf = (sessionId: AuthSessionId) =>
@@ -215,8 +215,11 @@ const make = Effect.gen(function* () {
     ) {
       return unsupported("version", peer.link.label);
     }
+    // An app has no key to check, so it would send its one-time code to a LAN address in clear.
+    const usable = request.link ? urls : urls.filter((url) => !isReadableOnNetwork(new URL(url)));
+    if (usable.length === 0) return unsupported("unreachable", peer.link.label);
     const api = yield* HttpApiClient.make(ClientPairingApi, { baseUrl: peer.url }).pipe(
-      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(HttpClient.HttpClient, peer.httpClient),
     );
     return yield* api.peerLink
       .clientPairing({
@@ -229,7 +232,7 @@ const make = Effect.gen(function* () {
           type: "credential",
           environmentId,
           label: peer.link.label,
-          urls,
+          urls: usable,
           credential: issued.credential,
           expiresAt: issued.expiresAt,
         })),
