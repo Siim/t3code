@@ -8,6 +8,7 @@ import {
   connectDeviceVerificationCode,
   type AuthClientMetadata,
   type AuthConnectDevice,
+  type AuthConnectDeviceRequest,
   type AuthEnvironmentScope,
   type AuthMcpClientAccess,
   type AuthPairingLink,
@@ -20,6 +21,7 @@ import {
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
@@ -272,6 +274,14 @@ export class PairingGrantStore extends Context.Service<
     readonly approveConnectRequest: (
       pairingLinkId: string,
     ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
+    /**
+     * Shows another environment's request to link where T3 Connect devices wait for approval, and
+     * says whether someone approved or denied it; undefined when nobody answered. It leaves with
+     * the one who asks, so it is never stored.
+     */
+    readonly requestLinkApproval: (
+      request: AuthConnectDeviceRequest,
+    ) => Effect.Effect<boolean | undefined>;
     readonly isConnectDeviceTrusted: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
@@ -343,6 +353,8 @@ const toPairingLink = (row: AuthPairingLinks.AuthPairingLinkRecord): AuthPairing
 });
 const DESKTOP_BOOTSTRAP_TTL_HOURS = Duration.hours(24);
 const DEV_STARTUP_TTL_HOURS = Duration.hours(24);
+/** Shorter than the five minutes a waiting HTTP request may take on the asking side. */
+const LINK_REQUEST_TTL = Duration.minutes(4);
 const PAIRING_TOKEN_REJECTION_LIMIT =
   Math.floor(256 / PAIRING_CODE_ALPHABET.length) * PAIRING_CODE_ALPHABET.length;
 
@@ -401,6 +413,35 @@ const make = Effect.gen(function* () {
       id,
     }).pipe(Effect.asVoid);
 
+  const linkRequests = new Map<
+    string,
+    { readonly link: AuthPairingLink; readonly answer: Deferred.Deferred<boolean> }
+  >();
+  const requestLinkApproval: PairingGrantStore["Service"]["requestLinkApproval"] = Effect.fn(
+    "PairingGrantStore.requestLinkApproval",
+  )(function* (connectDeviceRequest) {
+    const id = yield* random.uuidV4().pipe(Effect.orDie);
+    const answer = yield* Deferred.make<boolean>();
+    const createdAt = yield* DateTime.now;
+    const expiresAt = DateTime.addDuration(createdAt, LINK_REQUEST_TTL);
+    const link = { id, scopes: [], subject: "link-request", createdAt, expiresAt };
+    return yield* Effect.acquireUseRelease(
+      Effect.suspend(() => {
+        linkRequests.set(id, { link: { ...link, connectDeviceRequest }, answer });
+        return emitUpsert({ ...link, connectDeviceRequest });
+      }),
+      () =>
+        Deferred.await(answer).pipe(
+          Effect.timeoutOption(LINK_REQUEST_TTL),
+          Effect.map(Option.getOrUndefined),
+        ),
+      () => {
+        linkRequests.delete(id);
+        return emitRemoved(id);
+      },
+    );
+  });
+
   // Accept tokens derived from the rotating desktop secret; older desktops send only a token.
   const desktopBootstrapSecret = config.desktopBootstrapSecret;
   const mac = yield* Mac.Mac;
@@ -434,13 +475,16 @@ const make = Effect.gen(function* () {
       // An approved request only waits for its device to come back and spend it.
       return rows
         .filter((row) => !(row.requiresConnectApproval === 1 && row.connectApproved === 1))
-        .map(toPairingLink);
+        .map(toPairingLink)
+        .concat(Array.from(linkRequests.values(), ({ link }) => link));
     },
     Effect.mapError((cause) => new ActivePairingLinksLoadError({ cause })),
   );
 
   const revoke: PairingGrantStore["Service"]["revoke"] = Effect.fn("PairingGrantStore.revoke")(
     function* (id) {
+      const linkRequest = linkRequests.get(id);
+      if (linkRequest) return yield* Deferred.succeed(linkRequest.answer, false);
       const revokedAt = yield* DateTime.now;
       const revoked = yield* pairingLinks
         .revoke({
@@ -770,6 +814,8 @@ const make = Effect.gen(function* () {
   const approveConnectRequest: PairingGrantStore["Service"]["approveConnectRequest"] = Effect.fn(
     "PairingGrantStore.approveConnectRequest",
   )(function* (pairingLinkId) {
+    const linkRequest = linkRequests.get(pairingLinkId);
+    if (linkRequest) return yield* Deferred.succeed(linkRequest.answer, true);
     const now = yield* DateTime.now;
     const approved = yield* connectDevices
       .trustFromActiveConnectRequest({ pairingLinkId, approvedAt: now })
@@ -849,6 +895,7 @@ const make = Effect.gen(function* () {
     findPendingConnect,
     recordConnectRequestClient,
     approveConnectRequest,
+    requestLinkApproval,
     isConnectDeviceTrusted,
     trustConnectDevice,
     listConnectDevices,

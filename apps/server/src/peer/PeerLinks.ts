@@ -107,6 +107,8 @@ export class PeerLinks extends Context.Service<
   {
     /** Why links are off here, when a managed policy switches them off; links stay unlinkable. */
     readonly disabled?: string | undefined;
+    /** The client for an address as `peerAddress` gives it: it talks only to the key named there. */
+    readonly httpClientFor: (address: string) => HttpClient.HttpClient;
     readonly link: (input: PeerLinkCreateInput) => Effect.Effect<PeerLink, PeerLinkError>;
     /**
      * Links like `link`, except that a machine whose link has not expired is
@@ -195,7 +197,7 @@ const shownLink = <Link extends PeerLink>(link: Link): Link => ({
  * machine, or a Tailscale address. Any other becomes https with the key a link code names, which
  * stays in the address, so the token never goes to another key.
  */
-const peerAddress = (url: string, pin: string | undefined) => {
+export const peerAddress = (url: string, pin: string | undefined) => {
   const parsed = URL.parse(url);
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
     return Effect.fail(
@@ -912,6 +914,7 @@ const make = Effect.gen(function* () {
 
   return PeerLinks.of({
     disabled,
+    httpClientFor: peerHttpClient,
     link,
     linkUnlessLinked,
     list,

@@ -23,7 +23,11 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
+  NearbyMachine,
   PeerLink,
+  PeerLinkAskInput,
+  PeerLinkAskState,
+  PeerLinkBackInput,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
   PeerLinkClientPairingResult,
@@ -678,6 +682,9 @@ export const WS_METHODS = {
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
+  peerLinksNearby: "peerLinks.nearby",
+  peerLinksAsk: "peerLinks.ask",
+  peerLinksLinkBack: "peerLinks.linkBack",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1180,6 +1187,27 @@ const WsPeerLinksPairClientRpc = Rpc.make(WS_METHODS.peerLinksPairClient, {
 const WsPeerLinksPairLinkRpc = Rpc.make(WS_METHODS.peerLinksPairLink, {
   payload: PeerLinkLinkPairingInput,
   success: PeerLinkClientPairingResult,
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+/** Machines on the local network, each as it is found, while a client looks. */
+const WsPeerLinksNearbyRpc = Rpc.make(WS_METHODS.peerLinksNearby, {
+  payload: Schema.Struct({}),
+  success: NearbyMachine,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+/** Shown there until it is answered or this stream ends. */
+const WsPeerLinksAskRpc = Rpc.make(WS_METHODS.peerLinksAsk, {
+  payload: PeerLinkAskInput,
+  success: PeerLinkAskState,
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsPeerLinksLinkBackRpc = Rpc.make(WS_METHODS.peerLinksLinkBack, {
+  payload: PeerLinkBackInput,
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
 
@@ -2859,6 +2887,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksThreadItemRpc,
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
+  WsPeerLinksNearbyRpc,
+  WsPeerLinksAskRpc,
+  WsPeerLinksLinkBackRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,

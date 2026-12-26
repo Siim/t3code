@@ -4,7 +4,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
+  type AuthEnvironmentScope,
   AuthAccessTokenType,
+  AuthAccessWriteScope,
+  AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
 } from "@t3tools/contracts/auth";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
@@ -12,6 +16,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -29,6 +34,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
+import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -310,5 +316,53 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
       reason: "invalid_credential",
     });
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("approves a link only with access the approving session holds itself", () =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(
+      HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.provideMerge(layerEnvironmentAuth),
+        Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+        Layer.provideMerge(NodeHttpServer.layerTest),
+      ),
+    );
+    const serverAuth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const grants = Context.get(services, PairingGrantStore.PairingGrantStore);
+    const client = Context.get(services, HttpClient.HttpClient);
+    const asked = yield* grants
+      .requestLinkApproval({ verificationCode: "ABCD-EFGH", linkAccess: "full-access" })
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    const [request] = yield* serverAuth.listPairingLinks();
+
+    const approve = Effect.fnUntraced(function* (
+      scopes: ReadonlyArray<AuthEnvironmentScope>,
+      shown: object = { linkAccess: "full-access" },
+    ) {
+      const { token } = yield* serverAuth.issueSession({ scopes });
+      const response = yield* HttpClientRequest.post("/api/auth/connect-devices/approve").pipe(
+        HttpClientRequest.bearerToken(token),
+        HttpClientRequest.bodyJsonUnsafe({ pairingLinkId: request?.id, ...shown }),
+        client.execute,
+      );
+      return { status: response.status, body: yield* response.json };
+    });
+    expect(yield* approve([AuthAccessWriteScope])).toMatchObject({
+      status: 403,
+      body: { requiredPermission: AuthOrchestrationReadScope },
+    });
+    // An app from before links could be approved does not know what it would hand out.
+    expect(yield* approve(AuthStandardClientScopes, {})).toMatchObject({
+      body: { approved: false },
+    });
+    expect(yield* serverAuth.listPairingLinks()).toHaveLength(1);
+
+    expect(yield* approve(AuthStandardClientScopes)).toEqual({
+      status: 200,
+      body: { approved: true },
+    });
+    expect(yield* Fiber.join(asked)).toBe(true);
+    expect(yield* serverAuth.listPairingLinks()).toEqual([]);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

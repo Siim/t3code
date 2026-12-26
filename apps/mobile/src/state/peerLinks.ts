@@ -1,14 +1,18 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  findsNearbyMachines,
+  type LinkableMachine,
   linkableMachines,
   linkedEnvironmentName,
   linkedEnvironmentNames,
+  nearbyAsk,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
-import { useContext, useEffect, useEffectEvent, useMemo } from "react";
+import { useContext, useEffect, useEffectEvent, useMemo, useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironments } from "./environments";
@@ -19,6 +23,7 @@ import {
 } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
+import { useEnvironmentScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
@@ -144,7 +149,12 @@ export function useLinkedEnvironmentNameReader(environmentId: EnvironmentId | nu
  * links only while `enabled`, since listing them asks every linked machine
  * whether it answers.
  */
-export function useLinkableMachines(environmentId: EnvironmentId, enabled: boolean) {
+export function useLinkableMachines(
+  environmentId: EnvironmentId,
+  enabled: boolean,
+  /** Also looks for machines on that environment's local network. */
+  lookNearby = false,
+) {
   const { environments } = useEnvironments();
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
@@ -161,10 +171,44 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
+  const canLink = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const config = environments.find((candidate) => candidate.environmentId === environmentId);
+  const nearby = useEnvironmentQuery(
+    enabled && lookNearby && canLink && findsNearbyMachines(config?.serverConfig)
+      ? peerLinkEnvironment.nearby({ environmentId, input: {} })
+      : null,
+  );
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
     connect: discovery.environments,
+    nearby: nearby.data ?? [],
   });
+}
+
+const NOT_ASKED = Atom.make(null);
+
+/** Asks the picked nearby machine to approve a link with `access`, once the user starts it. */
+export function useNearbyAsk(
+  environmentId: EnvironmentId,
+  machine: Pick<LinkableMachine, "nearby" | "urls"> | null | undefined,
+  access: AuthMcpClientAccess,
+) {
+  const registry = useContext(RegistryContext);
+  const [askedFor, setAskedFor] = useState<string | null>(null);
+  const url = machine?.nearby ? machine.urls[0] : undefined;
+  // Another machine or access is another request, with another code.
+  const key = `${url}\n${access}`;
+  if (askedFor !== null && askedFor !== key) setAskedFor(null);
+  const asked =
+    url !== undefined && askedFor === key
+      ? peerLinkEnvironment.ask({ environmentId, input: { url, access } })
+      : null;
+  return {
+    ask: nearbyAsk(useAtomValue(asked ?? NOT_ASKED)),
+    start: () => (asked === null ? setAskedFor(key) : registry.refresh(asked)),
+    /** Also takes the request away on the other machine. */
+    stop: () => setAskedFor(null),
+  };
 }

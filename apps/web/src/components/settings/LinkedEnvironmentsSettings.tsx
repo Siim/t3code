@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   linkBackBlockLabel,
+  type LinkBackOffer,
   linkBatchFailureLabel,
   linkWithMintedCode,
 } from "@t3tools/client-runtime/link-batch";
@@ -37,6 +38,7 @@ import {
   useLinkableMachines,
   useLinkBackOffers,
   useLinkThroughRoutes,
+  useNearbyAsk,
 } from "~/state/peerLinks";
 import { useEnvironments } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
@@ -65,7 +67,12 @@ import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { LinkAccessPicker } from "./LinkAccessPicker";
-import { LinkAddressWarning, LinkMachineSelect, LinkPairingWait } from "./LinkMachineSelect";
+import {
+  LinkAddressWarning,
+  LinkMachineSelect,
+  LinkPairingWait,
+  NearbyLinkNotice,
+} from "./LinkMachineSelect";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
@@ -304,7 +311,7 @@ export function LinkEnvironmentDialog({
   const setOpen = onOpenChange;
   // Named in the title: from the map, nothing else on screen says which machine is linking.
   const source = useEnvironment(environmentId);
-  const saved = useLinkableMachines(environmentId, open);
+  const saved = useLinkableMachines(environmentId, open, true);
   const routes = useLinkThroughRoutes(environmentId, open);
   // Machines this app has no entry for are still pickable when one of its environments links
   // to them at full access.
@@ -350,9 +357,16 @@ export function LinkEnvironmentDialog({
     reportFailure: false,
     reportDefect: false,
   });
+  const linkNearbyBack = useAtomCommand(peerLinkEnvironment.linkBack, {
+    label: "link nearby machine back",
+    // The input holds the ticket; keep it out of the console.
+    reportFailure: false,
+    reportDefect: false,
+  });
   // Machines that would not give a code through a link, so the dialog asks for one instead.
   const [throughFailed, setThroughFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
-  const [alsoLinkBack, setAlsoLinkBack] = useState(false);
+  // Null until the user decides: on for a nearby machine, whose approval says it covers both ways.
+  const [linkBackChoice, setAlsoLinkBack] = useState<boolean | null>(null);
   const selected = choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
   // Only for the machine the dialog opened for: another choice or address is another machine.
   const prefilledAddress =
@@ -408,17 +422,25 @@ export function LinkEnvironmentDialog({
     !throughFailed.has(throughCandidate.environmentId)
       ? throughCandidate
       : null;
+  // Another machine's answer about this one outranks what a nearby one says it is.
+  const asks = through === null && pairing.kind === "ask";
+  const nearby = useNearbyAsk(environmentId, asks ? machine : null, access);
+  const mustAsk = asks && nearby.ask.kind !== "approved";
   const waiting =
     through === null && (pairing.kind === "checking" || pairing.kind === "unavailable")
       ? pairing
       : null;
   const linkBack = useLinkBackOffers(environmentId, targetId === null ? [] : [targetId], open);
-  const backOffer = linkBack.offerFor(targetId);
+  // A nearby machine can only link back to an address on the same network.
+  const nearbyBack =
+    asks && source?.serverConfig?.directEndpoints?.some(({ kind }) => kind === "lan") === true;
+  const backOffer: LinkBackOffer = nearbyBack ? { kind: "offered" } : linkBack.offerFor(targetId);
+  const alsoLinkBack = linkBackChoice ?? nearbyBack;
   const ready =
     through !== null ||
     (selected !== null &&
       (!needsAddress || address.trim().length > 0) &&
-      (canMint || pairingCode.trim().length > 0));
+      (canMint || asks || pairingCode.trim().length > 0));
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (!next) {
@@ -429,7 +451,8 @@ export function LinkEnvironmentDialog({
       setAccess("approval-required");
       setMintFailed(new Set());
       setThroughFailed(new Set());
-      setAlsoLinkBack(false);
+      setAlsoLinkBack(null);
+      nearby.stop();
     }
   };
   // Settles to what to link with, or null after reporting why the linked machine gave no code.
@@ -464,6 +487,7 @@ export function LinkEnvironmentDialog({
   };
   // Settles to the code to link with, or null after reporting why there is none.
   const resolvePairingCode = async () => {
+    if (nearby.ask.kind === "approved") return nearby.ask.pairingCode;
     if (!canMint || targetId === null) return pairingCode.trim();
     const minted = await mintPairingCodeOn(targetId, access);
     if (Result.isSuccess(minted)) return minted.success;
@@ -479,6 +503,8 @@ export function LinkEnvironmentDialog({
           ? [address.trim(), ...(prefill?.alternateAddresses ?? [])]
           : [address.trim()];
     if (inFlight.current || !ready || url === undefined) return;
+    if (mustAsk) return nearby.start();
+    const approval = nearby.ask.kind === "approved" ? nearby.ask : null;
     inFlight.current = true;
     setBusy(true);
     const throughInput =
@@ -517,28 +543,43 @@ export function LinkEnvironmentDialog({
             });
     // The link back is its own link, made on the other machine: it never undoes this one.
     const back =
-      result?._tag === "Success" &&
-      alsoLinkBack &&
-      backOffer.kind === "offered" &&
-      linkBack.source !== null &&
-      targetId !== null &&
-      // A typed address can answer as another machine: the picked one links back only if it did.
-      result.value.environmentId === targetId
-        ? await linkWithMintedCode({
-            machine: linkBack.source,
-            access,
-            mint: mintPairingCodeOn,
-            link: async (input) => {
-              const reverse = await linkOnTarget({ environmentId: targetId, input });
-              return reverse._tag === "Success"
-                ? Result.succeed(reverse.value)
-                : Result.fail(squashAtomCommandFailure(reverse));
-            },
-          })
-        : null;
+      result?._tag === "Success" && alsoLinkBack && approval !== null
+        ? await linkNearbyBack({
+            environmentId,
+            input: { url, access, ticket: approval.ticket },
+          }).then((reverse) =>
+            reverse._tag === "Success"
+              ? ({ kind: "linked" } as const)
+              : ({
+                  kind: "failed",
+                  failure: "other",
+                  detail: linkRequestFailureMessage(squashAtomCommandFailure(reverse), m),
+                } as const),
+          )
+        : result?._tag === "Success" &&
+            alsoLinkBack &&
+            backOffer.kind === "offered" &&
+            linkBack.source !== null &&
+            targetId !== null &&
+            // A typed address can answer as another machine: the picked one links back only if it did.
+            result.value.environmentId === targetId
+          ? await linkWithMintedCode({
+              machine: linkBack.source,
+              access,
+              mint: mintPairingCodeOn,
+              link: async (input) => {
+                const reverse = await linkOnTarget({ environmentId: targetId, input });
+                return reverse._tag === "Success"
+                  ? Result.succeed(reverse.value)
+                  : Result.fail(squashAtomCommandFailure(reverse));
+              },
+            })
+          : null;
     inFlight.current = false;
     setBusy(false);
     if (result === null) return;
+    // The approval is spent, whether the link worked or not.
+    nearby.stop();
     if (result._tag === "Success") {
       const names = { source: source?.label ?? "", target: result.value.label };
       toastManager.add({
@@ -609,7 +650,7 @@ export function LinkEnvironmentDialog({
                 disabled={busy}
                 onChange={(next) => {
                   // The opt-in names one machine: it does not carry over to another.
-                  if (next !== selected) setAlsoLinkBack(false);
+                  if (next !== selected) setAlsoLinkBack(null);
                   setChoice(next);
                 }}
               />
@@ -655,8 +696,14 @@ export function LinkEnvironmentDialog({
             {needsAddress && through === null && address.trim() ? (
               <LinkAddressWarning address={address} />
             ) : null}
-            {selected === null || canMint || through !== null ? null : waiting !== null &&
-              machine !== null ? (
+            {selected === null || canMint || through !== null ? null : asks && machine !== null ? (
+              <NearbyLinkNotice
+                ask={nearby.ask}
+                target={machine.label}
+                disabled={busy}
+                onUseCode={() => setManualFor(targetKey)}
+              />
+            ) : waiting !== null && machine !== null ? (
               <LinkPairingWait
                 machine={machine}
                 pairing={waiting}
@@ -731,8 +778,18 @@ export function LinkEnvironmentDialog({
           <DialogClose disabled={busy} render={<Button variant="outline" type="button" />}>
             <T>Cancel</T>
           </DialogClose>
-          <Button form={formId} type="submit" disabled={busy || !ready}>
-            {busy ? gt`Linking…` : gt({ context: "verb, links an environment" })`Link`}
+          <Button
+            form={formId}
+            type="submit"
+            disabled={
+              busy || !ready || nearby.ask.kind === "asking" || nearby.ask.kind === "waiting"
+            }
+          >
+            {busy
+              ? gt`Linking…`
+              : mustAsk
+                ? gt`Ask ${{ target: machine?.label ?? "" }}`
+                : gt({ context: "verb, links an environment" })`Link`}
           </Button>
         </DialogFooter>
       </DialogPopup>

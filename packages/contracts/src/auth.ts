@@ -370,6 +370,8 @@ export const AuthConnectDeviceRequest = Schema.Struct({
   verificationCode: TrimmedNonEmptyString,
   /** What the device said about itself when it first asked. Absent until it does. */
   client: Schema.optionalKey(AuthClientMetadata),
+  /** Set when it is another environment asking to link, with what its agents could then do here. */
+  linkAccess: Schema.optionalKey(AuthMcpClientAccess),
 });
 export type AuthConnectDeviceRequest = typeof AuthConnectDeviceRequest.Type;
 
@@ -504,6 +506,8 @@ export type AuthRevokeClientSessionInput = typeof AuthRevokeClientSessionInput.T
 
 export const AuthApproveConnectDeviceInput = Schema.Struct({
   pairingLinkId: TrimmedNonEmptyString,
+  /** The request's `linkAccess`: only a client that showed what it hands out can approve it. */
+  linkAccess: Schema.optionalKey(AuthMcpClientAccess),
 });
 export type AuthApproveConnectDeviceInput = typeof AuthApproveConnectDeviceInput.Type;
 

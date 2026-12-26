@@ -101,7 +101,15 @@ import {
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
 } from "./speech.ts";
-import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
+import {
+  PeerLinkAskApproved,
+  PeerLinkAskBack,
+  PeerLinkAskOpen,
+  PeerLinkAskOpened,
+  PeerLinkAskReveal,
+  PeerLinkClientPairingCredential,
+  PeerLinkClientPairingRequest,
+} from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   OrchestrationV2ShellHttpSnapshot,
@@ -1173,22 +1181,47 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
   .add(EnvironmentConnectHealthEndpoint)
   .add(EnvironmentConnectMintCredentialEndpoint) {}
 
+const peerLinkAskErrors = [EnvironmentHttpForbiddenError, EnvironmentHttpInternalServerError];
+
 /**
  * What a linking environment asks of this one over its link, outside `/mcp`. The handler accepts
  * only a peer link's own session, so no agent's tool list ever carries it.
  */
-class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink").add(
-  HttpApiEndpoint.post("clientPairing", "/api/peer-link/client-pairing", {
-    headers: OptionalBearerHeaders,
-    payload: PeerLinkClientPairingRequest,
-    success: PeerLinkClientPairingCredential,
-    error: [
-      EnvironmentHttpUnauthorizedError,
-      EnvironmentHttpForbiddenError,
-      EnvironmentHttpInternalServerError,
-    ],
-  }),
-) {}
+class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink")
+  .add(
+    HttpApiEndpoint.post("clientPairing", "/api/peer-link/client-pairing", {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkClientPairingRequest,
+      success: PeerLinkClientPairingCredential,
+      error: [
+        EnvironmentHttpUnauthorizedError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
+    }),
+  )
+  // Without a session: these ask a person here for one, from the local network only.
+  .add(
+    HttpApiEndpoint.post("askOpen", "/api/peer-link/ask", {
+      payload: PeerLinkAskOpen,
+      success: PeerLinkAskOpened,
+      error: peerLinkAskErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("askReveal", "/api/peer-link/ask/reveal", {
+      payload: PeerLinkAskReveal,
+      success: PeerLinkAskApproved,
+      error: peerLinkAskErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("askBack", "/api/peer-link/ask/back", {
+      payload: PeerLinkAskBack,
+      success: HttpApiSchema.NoContent,
+      error: peerLinkAskErrors,
+    }),
+  ) {}
 
 // Path tokens and optional body signatures authenticate webhooks; read raw bytes to verify signatures.
 const WebhookParams = Schema.Struct({

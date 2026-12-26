@@ -5,6 +5,8 @@ import {
   type LinkableMachine,
   linkDestination,
   type LinkPairing,
+  type NearbyAsk,
+  nearbyAskNotice,
   type LinkPairingInput,
   linkPairing,
   staleLinkChoices,
@@ -40,6 +42,7 @@ import {
   mintPairingCodeOn,
   peerLinkEnvironment,
   useLinkableMachines,
+  useNearbyAsk,
 } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -286,7 +289,10 @@ function LinkRequestSheet(props: {
   const m = useMessages();
   const { item } = props;
   const pickMachine = picksMachine(item);
-  const machines = rankMachinesByHint(useLinkableMachines(props.environmentId), item.hint);
+  const machines = rankMachinesByHint(
+    useLinkableMachines(props.environmentId, true, true),
+    item.hint,
+  );
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
@@ -344,11 +350,16 @@ function LinkRequestSheet(props: {
   }
   if (stale.pasteChosen) setManualFor(null);
   const canMint = pairing.kind === "mint";
+  const asked = pairing.kind === "ask" ? machine : undefined;
+  const nearby = useNearbyAsk(props.environmentId, asked, access);
+  const mustAsk = pairing.kind === "ask" && nearby.ask.kind !== "approved";
   const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   const useExisting = target.kind === "machine" && target.linked;
   const ready =
     target.kind !== "none" &&
-    (useExisting || ((!needsAddress || address.trim().length > 0) && (canMint || hasCode)));
+    (useExisting ||
+      ((!needsAddress || address.trim().length > 0) &&
+        (canMint || pairing.kind === "ask" || hasCode)));
 
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
@@ -359,6 +370,7 @@ function LinkRequestSheet(props: {
       });
     }
     let code = pairingCode.current.key === targetKey ? pairingCode.current.code : "";
+    if (nearby.ask.kind === "approved") code = nearby.ask.pairingCode;
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
       if (Result.isFailure(minted)) {
@@ -378,6 +390,7 @@ function LinkRequestSheet(props: {
 
   const submit = async () => {
     if (inFlight.current || target.kind === "none") return;
+    if (mustAsk && !useExisting) return nearby.start();
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -394,6 +407,8 @@ function LinkRequestSheet(props: {
           );
     inFlight.current = false;
     setBusy(false);
+    // The approval is spent, whether the link worked or not.
+    nearby.stop();
     if (result === null) return;
     if (result._tag === "Success") {
       pairingCode.current = { key: "", code: "" };
@@ -507,7 +522,7 @@ function LinkRequestSheet(props: {
         </Text>
       ) : target.kind === "none" ? null : (
         <>
-          {canMint ? null : waiting !== null && machine !== undefined ? (
+          {canMint || asked !== undefined ? null : waiting !== null && machine !== undefined ? (
             <LinkPairingWait
               machine={machine}
               pairing={waiting}
@@ -563,6 +578,15 @@ function LinkRequestSheet(props: {
               ),
             )}
           </RequestNote>
+          {/* Next to the button, so pressing it leaves the code on screen. */}
+          {asked === undefined ? null : (
+            <NearbyLinkNotice
+              ask={nearby.ask}
+              target={asked.label}
+              disabled={busy}
+              onUseCode={() => setManualFor(targetKey)}
+            />
+          )}
         </>
       )}
       <RequestError message={error} />
@@ -573,11 +597,13 @@ function LinkRequestSheet(props: {
               ? m(msg("Linking…"))
               : useExisting
                 ? m(msg("Use this link"))
-                : m(msg({ context: "verb, confirms linking the machine" })`Link`)
+                : mustAsk
+                  ? m(msg`Ask ${{ target: targetName }}`)
+                  : m(msg({ context: "verb, confirms linking the machine" })`Link`)
           }
           tone="primary"
           fullWidth
-          disabled={busy || !ready}
+          disabled={busy || !ready || nearby.ask.kind === "asking" || nearby.ask.kind === "waiting"}
           onPress={() => void submit()}
         />
         <Button
@@ -655,6 +681,45 @@ function LinkPairingWait(props: {
   );
 }
 
+/** Shown for a nearby machine in place of the pairing code field. */
+function NearbyLinkNotice(props: {
+  readonly ask: NearbyAsk;
+  readonly target: string;
+  readonly disabled: boolean;
+  readonly onUseCode: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const notice = nearbyAskNotice(props.ask, props.target, m);
+  return (
+    <View layout={{ gap: 8 }}>
+      <View
+        layout={{ gap: 4, padding: 12, borderWidth: 1 }}
+        style={{ borderColor: theme.border, cornerRadius: 12 }}
+      >
+        <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
+          {notice.title}
+        </Text>
+        <Text fontSize={12} lineHeight={17} color={theme.muted}>
+          {notice.detail}
+        </Text>
+        {notice.code === null ? null : (
+          <Text fontSize={24} fontWeight="bold" color={theme.foreground}>
+            {notice.code}
+          </Text>
+        )}
+      </View>
+      <Button
+        label={m(msg("Use a pairing code instead"))}
+        tone="text"
+        fullWidth
+        disabled={props.disabled}
+        onPress={props.onUseCode}
+      />
+    </View>
+  );
+}
+
 function ChoiceRow(props: {
   readonly icon?: string;
   readonly title: string;
@@ -712,7 +777,9 @@ function MachineRow(props: {
       ? undefined
       : machine.connectOnly
         ? "T3 Connect"
-        : m(msg("Not connected"));
+        : machine.nearby
+          ? m(msg({ context: "a machine found on the local network" })`Nearby`)
+          : m(msg("Not connected"));
   return (
     <ChoiceRow
       icon={MACHINE_SYMBOLS[machine.machine]}

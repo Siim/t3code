@@ -1,16 +1,24 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
-import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type {
+  AuthApproveConnectDeviceInput,
+  AuthConnectDeviceRequest,
+  AuthMcpClientAccess,
+} from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type {
+  NearbyMachine,
+  PeerLinkAskState,
   PeerLinkRequestAnswerInput,
   PeerLinkName,
   PeerLinkSummary,
 } from "@t3tools/contracts/peerLink";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   connectionErrorText,
@@ -20,7 +28,7 @@ import {
 import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import type { M, Msg } from "gt-i18n";
 
 export type LinkRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "link_request" }>;
 
@@ -30,6 +38,12 @@ export const offersLinkedEnvironments = (
 ): boolean =>
   config?.environment.capabilities.peerLinks === true &&
   config.managedPolicy?.limits?.linkedEnvironments !== false;
+
+/** Whether an environment can look for machines on its local network and ask them to link. */
+export const findsNearbyMachines = (
+  config: Pick<ServerConfig, "environment" | "managedPolicy"> | null | undefined,
+): boolean =>
+  offersLinkedEnvironments(config) && config?.environment.capabilities.nearbyMachines === true;
 
 /**
  * The machines an environment's agents can work on, by name: its unexpired links (the server
@@ -101,6 +115,8 @@ export interface LinkableMachine {
   readonly connected: boolean;
   /** Found on the user's T3 Connect account rather than saved in this client. */
   readonly connectOnly: boolean;
+  /** Only found on the local network, so what it is called and which machine it is are its word. */
+  readonly nearby?: true;
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
   /** This client's saved connection to it; null when it has none (T3 Connect only, link-through). */
@@ -137,6 +153,7 @@ export function linkableMachines(input: {
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
   readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
+  readonly nearby?: ReadonlyArray<NearbyMachine>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
@@ -191,7 +208,24 @@ export function linkableMachines(input: {
         urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
       };
     });
-  return [...saved, ...connectOnly];
+  const known = new Set([...savedIds, ...connectOnly.map((machine) => machine.environmentId)]);
+  const nearby = (input.nearby ?? [])
+    .filter(
+      ({ environmentId }) =>
+        environmentId !== input.threadEnvironmentId && !known.has(environmentId),
+    )
+    .map(({ environmentId, label, machine, url }) => ({
+      environmentId,
+      label,
+      machine,
+      connected: false,
+      connectOnly: false,
+      nearby: true as const,
+      linked: linkedIds.has(environmentId),
+      saved: null,
+      urls: [url],
+    }));
+  return [...saved, ...connectOnly, ...nearby];
 }
 
 const words = (text: string) =>
@@ -305,10 +339,12 @@ export type LinkMintAccess = "granted" | "denied" | "pending";
 /**
  * How a link gets its pairing code. `mint`: this client creates it. `checking`: connected, still
  * asking the machine what this session may do. `unavailable`: a saved machine this client is not
- * connected to, so it cannot create one yet. `manual`: the user pastes one.
+ * connected to, so it cannot create one yet. `ask`: a nearby machine, where someone approves the
+ * link. `manual`: the user pastes one.
  */
 export type LinkPairing =
   | { readonly kind: "mint" }
+  | { readonly kind: "ask" }
   | { readonly kind: "checking" }
   | {
       readonly kind: "unavailable";
@@ -319,7 +355,7 @@ export type LinkPairing =
 /** What decides how a link gets its pairing code. */
 export interface LinkPairingInput {
   /** The picked machine, or undefined for an address or a machine not in the list. */
-  readonly machine: Pick<LinkableMachine, "saved"> | undefined;
+  readonly machine: Pick<LinkableMachine, "saved" | "nearby"> | undefined;
   readonly needsAddress: boolean;
   readonly prepared: boolean;
   readonly access: LinkMintAccess;
@@ -363,6 +399,7 @@ export function staleLinkChoices(input: LinkPairingInput): {
 // A saved machine's outage shows even without an address for it; once connected, a typed
 // address still gets a pasted code.
 const automaticPairing = (input: LinkPairingInput): LinkPairing => {
+  if (input.machine?.nearby) return { kind: "ask" };
   const saved = input.machine?.saved ?? null;
   if (saved === null) return { kind: "manual", denied: false };
   if (!saved.enabled) return { kind: "unavailable", reason: "disabled" };
@@ -431,6 +468,107 @@ export function linkPairingNotice(
       };
   }
 }
+
+/** Asking a nearby machine to approve a link: how far it is, and what the approval gave. */
+export type NearbyAsk =
+  | { readonly kind: "idle" }
+  | { readonly kind: "failed"; readonly error: unknown }
+  | { readonly kind: "asking" }
+  | ({ readonly kind: "waiting" } & PeerLinkAskState)
+  | ({ readonly kind: "approved" } & Required<PeerLinkAskState>);
+
+/** `result` is null until the user asks. */
+export function nearbyAsk(
+  result: AsyncResult.AsyncResult<PeerLinkAskState, unknown> | null,
+): NearbyAsk {
+  if (result === null) return { kind: "idle" };
+  if (AsyncResult.isFailure(result) && !result.waiting) {
+    return { kind: "failed", error: Cause.squash(result.cause) };
+  }
+  if (!AsyncResult.isSuccess(result)) return { kind: "asking" };
+  const { verificationCode, pairingCode, ticket } = result.value;
+  return pairingCode === undefined || ticket === undefined
+    ? { kind: "waiting", verificationCode }
+    : { kind: "approved", verificationCode, pairingCode, ticket };
+}
+
+/** What a link dialog says about a nearby machine. The code is on both screens, to compare. */
+export function nearbyAskNotice(
+  ask: NearbyAsk,
+  target: string,
+  resolve: M = mSource,
+): { readonly title: string; readonly detail: string; readonly code: string | null } {
+  switch (ask.kind) {
+    case "waiting":
+      return {
+        title: resolve(msg`Approve the link on ${{ target }}`),
+        detail: resolve(msg("Approve it only if it shows this code:")),
+        code: ask.verificationCode,
+      };
+    case "approved":
+      return {
+        // Only the user can tell which machine answered, so this does not say it was the target.
+        title: resolve(msg`Does ${{ target }} show this code?`),
+        detail: resolve(
+          msg("Link only if it does. If it shows another code or none, another machine answered."),
+        ),
+        code: ask.verificationCode,
+      };
+    case "failed":
+    case "asking":
+    case "idle":
+      return {
+        title:
+          ask.kind === "failed"
+            ? linkRequestFailureMessage(ask.error, resolve)
+            : resolve(msg`${{ target }} is on your network`),
+        detail: resolve(msg("Someone approves the link there, so there is no code to paste.")),
+        code: null,
+      };
+  }
+}
+
+const ACCESS_LABELS: Record<AuthMcpClientAccess, string | Msg> = {
+  "read-only": msg("Read only"),
+  "approval-required": msg({ context: "permission mode, agent asks before acting" })`Supervised`,
+  "auto-accept-edits": msg("Auto-accept edits"),
+  auto: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
+  "full-access": msg("Full access"),
+};
+
+/**
+ * What whoever can approve is asked when another machine wants to link; null for a T3 Connect
+ * device. The code comes first: the name is the asker's own word and could read like another code.
+ */
+export function linkApprovalPrompt(
+  { linkAccess, verificationCode: code }: AuthConnectDeviceRequest,
+  { name, environment }: { readonly name: string; readonly environment: string },
+  resolve: M = mSource,
+): { readonly title: string; readonly message: string } | null {
+  if (linkAccess === undefined) return null;
+  const access = resolve(ACCESS_LABELS[linkAccess]);
+  return {
+    title: resolve(msg`Link request with code ${{ code }}`),
+    message: resolve(
+      msg`"${{ name }}" wants to link to ${{ environment }}. Its agents could then work here with this access: ${{ access }}. Agents here may be able to work there too. Approve only if that machine shows the same code.`,
+    ),
+  };
+}
+
+/** Whether a request waits for someone. A T3 Connect device does so only while that is required. */
+export const awaitsApproval = (
+  request: Pick<AuthConnectDeviceRequest, "linkAccess"> | undefined,
+  approvalRequired: boolean | undefined,
+): boolean => request?.linkAccess !== undefined || approvalRequired === true;
+
+/** Approves a request as it was shown, with the access a link hands out. */
+export const approvalOf = (
+  pairingLinkId: string,
+  { linkAccess }: Pick<AuthConnectDeviceRequest, "linkAccess">,
+): AuthApproveConnectDeviceInput => ({
+  pairingLinkId,
+  ...(linkAccess === undefined ? {} : { linkAccess }),
+});
 
 /** What a link request card shows: the actions while pending, otherwise a one-line outcome. */
 export type LinkRequestDisplay =

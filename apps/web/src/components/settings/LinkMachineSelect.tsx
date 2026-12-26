@@ -4,6 +4,8 @@ import {
   type LinkPairing,
   linkDestination,
   linkPairingNotice,
+  type NearbyAsk,
+  nearbyAskNotice,
 } from "@t3tools/client-runtime/link-request";
 import { T, useGT, useMessages } from "gt-react";
 import { CloudOffIcon } from "lucide-react";
@@ -103,6 +105,39 @@ export function LinkPairingWait({
   );
 }
 
+/** Shown for a nearby machine in place of the pairing code field. */
+export function NearbyLinkNotice({
+  ask,
+  target,
+  disabled,
+  onUseCode,
+}: {
+  readonly ask: NearbyAsk;
+  readonly target: string;
+  readonly disabled: boolean;
+  readonly onUseCode: () => void;
+}) {
+  const notice = nearbyAskNotice(ask, target, useMessages());
+  return (
+    <div className="space-y-1.5">
+      <Alert variant={ask.kind === "failed" ? "warning" : "default"} role="status">
+        <AlertTitle>{notice.title}</AlertTitle>
+        <AlertDescription>
+          {notice.detail}
+          {notice.code === null ? null : (
+            <span className="block font-mono text-lg font-semibold tracking-wider text-foreground">
+              {notice.code}
+            </span>
+          )}
+        </AlertDescription>
+      </Alert>
+      <Button type="button" size="xs" variant="ghost-muted" disabled={disabled} onClick={onUseCode}>
+        <T>Use a pairing code instead</T>
+      </Button>
+    </div>
+  );
+}
+
 /** Whether a machine is linked already, or how this app knows it when not connected to it. */
 export function LinkMachineBadge({ machine }: { readonly machine: LinkableMachine }) {
   const gt = useGT();
@@ -116,7 +151,11 @@ export function LinkMachineBadge({ machine }: { readonly machine: LinkableMachin
   if (machine.connected) return null;
   return (
     <Badge variant="outline" size="sm">
-      {machine.connectOnly ? T3_CONNECT_NAME : gt`Not connected`}
+      {machine.connectOnly
+        ? T3_CONNECT_NAME
+        : machine.nearby
+          ? gt({ context: "a machine found on the local network" })`Nearby`
+          : gt`Not connected`}
     </Badge>
   );
 }

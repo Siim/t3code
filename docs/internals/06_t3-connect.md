@@ -71,7 +71,8 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   someone with `access:write` approves the key, and revoking a key revokes all of its sessions and
   pending credentials. Approving admits a device already signed in to the owner's cloud account
   and returns no credential to the approver, so `access:write` alone is enough, as it is for
-  turning the setting off.
+  turning the setting off. A nearby machine's request to link waits in the same place, but
+  approving it hands out access and needs the scopes of that access too.
 - **Key agreement is delegated; signatures are classical.** Connect has no key exchange of its
   own. Confidentiality is the TLS of each network hop: by default the connector starts cloudflared
   in its post-quantum mode, which refuses a classical handshake with the edge

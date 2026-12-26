@@ -600,9 +600,19 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.auth.approveConnectDevice")(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.identifier);
-            yield* requireEnvironmentScope(AuthAccessWriteScope);
-            const approved = yield* serverAuth.approveConnectDevice(args.payload.pairingLinkId);
-            return { approved };
+            const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
+            const { pairingLinkId, linkAccess } = args.payload;
+            const request = (yield* serverAuth.listPairingLinks()).find(
+              ({ id }) => id === pairingLinkId,
+            )?.connectDeviceRequest;
+            if (request?.linkAccess !== linkAccess) return { approved: false };
+            // Approving a link hands out access, as creating its pairing code would. A T3 Connect
+            // device brings its own.
+            const missing = (linkAccess ? mcpClientScopes(linkAccess) : []).find(
+              (scope) => !session.scopes.has(scope),
+            );
+            if (missing !== undefined) return yield* failEnvironmentScopeRequired(missing);
+            return { approved: yield* serverAuth.approveConnectDevice(pairingLinkId) };
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("connect_device_approve_failed", error),

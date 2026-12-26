@@ -1,5 +1,6 @@
 import { type AccessPairingLink } from "@t3tools/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { approvalOf, linkApprovalPrompt } from "@t3tools/client-runtime/link-request";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isAtomCommandInterrupted,
@@ -37,10 +38,12 @@ function reportFailure(
 
 export function ConnectDeviceApprovalSettings({
   environmentId,
+  environment,
   requests,
   canWrite,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly environment: string;
   readonly requests: ReadonlyArray<AccessPairingLink>;
   readonly canWrite: boolean;
 }) {
@@ -57,11 +60,13 @@ export function ConnectDeviceApprovalSettings({
   };
 
   return (
-    <SettingsSection id="connect-devices" title={gt`T3 Connect devices`}>
+    <SettingsSection id="connect-devices" title={gt`Waiting for approval`}>
       {requests.map((request) => {
         const connectRequest = request.connectDeviceRequest;
         if (!connectRequest) return null;
         const busy = busyId === request.id;
+        const name = describeConnectDeviceClient(connectRequest, resolve);
+        const linkPrompt = linkApprovalPrompt(connectRequest, { name, environment }, resolve);
         return (
           <div key={request.id} className={ITEM_ROW_CLASSNAME}>
             <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -75,10 +80,13 @@ export function ConnectDeviceApprovalSettings({
                   </T>
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  <T>
-                    <Var>{describeConnectDeviceClient(connectRequest, resolve)}</Var>. Approve only
-                    if the device in front of you shows this code.
-                  </T>
+                  {linkPrompt !== null ? (
+                    linkPrompt.message
+                  ) : (
+                    <T>
+                      <Var>{name}</Var>. Approve only if the device in front of you shows this code.
+                    </T>
+                  )}
                 </p>
               </div>
               <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
@@ -105,7 +113,10 @@ export function ConnectDeviceApprovalSettings({
                     void run(request.id, async () => {
                       return reportFailure(
                         gt`Could not approve the device`,
-                        await approve({ environmentId, input: { pairingLinkId: request.id } }),
+                        await approve({
+                          environmentId,
+                          input: approvalOf(request.id, connectRequest),
+                        }),
                         resolve,
                       );
                     })
