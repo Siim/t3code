@@ -105,7 +105,7 @@ function normalizeNonEmptyString(value: string | null | undefined): string | und
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function normalizeIpAddress(value: string | null | undefined): string | undefined {
+export function normalizeIpAddress(value: string | null | undefined): string | undefined {
   const normalized = normalizeNonEmptyString(value);
   if (!normalized) {
     return undefined;

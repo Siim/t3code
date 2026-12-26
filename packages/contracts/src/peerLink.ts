@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
 import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import { EnvironmentMachineKind } from "./environment.ts";
 
 /**
  * A link from this environment to another one (the peer). This environment
@@ -59,6 +60,70 @@ export const PeerLinkCreateInput = Schema.Struct({
   expectedLabel: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
+
+/** A machine that answers on the local network. All of this is only what it says about itself. */
+export const NearbyMachine = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  machine: EnvironmentMachineKind,
+  url: TrimmedNonEmptyString,
+});
+export type NearbyMachine = typeof NearbyMachine.Type;
+
+/** Asks the machine at `url` to let this environment link to it, instead of a code from there. */
+export const PeerLinkAskInput = Schema.Struct({
+  url: TrimmedNonEmptyString,
+  access: AuthMcpClientAccess,
+});
+export type PeerLinkAskInput = typeof PeerLinkAskInput.Type;
+
+/** Both machines show `verificationCode`; only when they match is `pairingCode` from the one meant. */
+export const PeerLinkAskState = Schema.Struct({
+  verificationCode: TrimmedNonEmptyString,
+  /** Set once someone there approved: what `peerLinks.link` takes. */
+  pairingCode: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Set with `pairingCode`, for `peerLinks.linkBack`. */
+  ticket: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type PeerLinkAskState = typeof PeerLinkAskState.Type;
+
+/** Lets the machine that approved link to this environment too, with the same access. */
+export const PeerLinkBackInput = Schema.Struct({
+  ...PeerLinkAskInput.fields,
+  ticket: TrimmedNonEmptyString,
+});
+export type PeerLinkBackInput = typeof PeerLinkBackInput.Type;
+
+/** How one server asks another to approve a link. Everything here is from a stranger. */
+const AskText = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+export const PeerLinkAskOpen = Schema.Struct({
+  /** Shown to whoever approves, so it stays one short line. */
+  name: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(40),
+    Schema.isPattern(/^[^\p{C}\p{Zl}\p{Zp}]+$/u),
+  ),
+  access: AuthMcpClientAccess,
+  /** Hash of a secret shown only after the answer, so neither side can pick the code. */
+  commitment: AskText,
+});
+export type PeerLinkAskOpen = typeof PeerLinkAskOpen.Type;
+export const PeerLinkAskOpened = Schema.Struct({
+  id: AskText,
+  nonce: AskText,
+  /** The answering server's public key, as link codes carry it. */
+  pin: Schema.String.check(Schema.isPattern(/^[\w-]{44}$/)),
+});
+export type PeerLinkAskOpened = typeof PeerLinkAskOpened.Type;
+export const PeerLinkAskReveal = Schema.Struct({ id: AskText, secret: AskText });
+export type PeerLinkAskReveal = typeof PeerLinkAskReveal.Type;
+export const PeerLinkAskApproved = Schema.Struct({ pairingCode: AskText });
+export const PeerLinkAskBack = Schema.Struct({
+  ...PeerLinkAskReveal.fields,
+  /** Where the asking server answers, at the address this request comes from. */
+  port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+  pairingCode: AskText,
+});
+export type PeerLinkAskBack = typeof PeerLinkAskBack.Type;
 
 export const PeerLinkRemoveInput = Schema.Struct({ environmentId: EnvironmentId });
 export type PeerLinkRemoveInput = typeof PeerLinkRemoveInput.Type;

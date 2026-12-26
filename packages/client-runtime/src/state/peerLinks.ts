@@ -5,7 +5,11 @@ import {
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import type { PeerLinkSummary, PeerLinkThreadInput } from "@t3tools/contracts/peerLink";
+import type {
+  NearbyMachine,
+  PeerLinkSummary,
+  PeerLinkThreadInput,
+} from "@t3tools/contracts/peerLink";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
@@ -33,6 +37,7 @@ import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts"
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
   followStreamInEnvironment,
 } from "./runtime.ts";
 
@@ -175,6 +180,32 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     pairLink: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:pair-link",
       tag: WS_METHODS.peerLinksPairLink,
+    }),
+    /** Machines on the local network, found while someone looks at the list. */
+    nearby: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:peer-links:nearby",
+      tag: WS_METHODS.peerLinksNearby,
+      idleTtlMs: 0,
+      // The first address a machine answered from stays, also when the connection here returns:
+      // a request to it that waits for an approval ends when its address changes.
+      transform: Stream.scan(
+        (): ReadonlyArray<NearbyMachine> => [],
+        (known, found) =>
+          known.some(({ environmentId }) => environmentId === found.environmentId)
+            ? known
+            : [...known, found],
+      ),
+    }),
+    /** Asks a nearby machine to approve a link, for as long as someone waits for the answer. */
+    ask: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:peer-links:ask",
+      tag: WS_METHODS.peerLinksAsk,
+      idleTtlMs: 0,
+      completeWhen: ({ pairingCode }) => pairingCode !== undefined,
+    }),
+    linkBack: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:peer-links:link-back",
+      tag: WS_METHODS.peerLinksLinkBack,
     }),
     // An agent's link card. One answer per card at a time.
     answerRequest: createEnvironmentRpcCommand(runtime, {

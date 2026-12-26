@@ -30,6 +30,7 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as PeerHttp from "./http.ts";
+import * as LinkAsks from "./LinkAsks.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -63,7 +64,7 @@ export const layerEnvironmentAuth = (prefix: string) =>
   EnvironmentAuth.layer.pipe(
     Layer.provideMerge(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerSettings.layerTest()),
-    Layer.provide(Sqlite.layerMemory),
+    Layer.provideMerge(Sqlite.layerMemory),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(ServerEnvironment.layerIdentity),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix })),
@@ -122,7 +123,17 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
             Layer.provide(McpOAuth.layer),
           ),
         ),
-        Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
+        Layer.provide(
+          PeerHttp.layer.pipe(
+            Layer.provide(PeerClientPairing.layerIssuer),
+            Layer.provide(
+              LinkAsks.layer.pipe(
+                Layer.provide(PeerLinks.layer),
+                Layer.provide(FetchHttpClient.layer),
+              ),
+            ),
+          ),
+        ),
         Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
         Layer.provide(AuthHttp.layerAuthenticatedAuth),
       ),

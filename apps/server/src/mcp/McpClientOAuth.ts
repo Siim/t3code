@@ -117,7 +117,7 @@ const REQUEST_TIMEOUT = "15 seconds";
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
 /** The body as text, or undefined once it passes `MAX_RESPONSE_BYTES`; it is read no further. */
-const readCapped = <E>(body: Stream.Stream<Uint8Array, E>) =>
+export const readCapped = <E>(body: Stream.Stream<Uint8Array, E>) =>
   Effect.suspend(() => {
     const chunks: Array<Uint8Array> = [];
     let size = 0;

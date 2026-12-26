@@ -36,7 +36,7 @@ import {
   usePreparedConnection,
 } from "../../state/session";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
-import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
+import { peerLinkEnvironment, useLinkableMachines, useNearbyAsk } from "../../state/peerLinks";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -45,6 +45,7 @@ import {
   LinkAddressWarning,
   LinkMachineBadge,
   LinkPairingWait,
+  NearbyLinkNotice,
 } from "../settings/LinkMachineSelect";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
@@ -198,7 +199,7 @@ function LinkRequestDialog(props: {
   const messages = useMessages();
   const formId = useId();
   const pickMachine = picksMachine(item);
-  const listed = useLinkableMachines(props.environmentId, props.open);
+  const listed = useLinkableMachines(props.environmentId, props.open, true);
   const machines = rankMachinesByHint(listed, item.hint);
   // Null until the user picks; until then the hint's best match is picked.
   const [choice, setChoice] = useState<string | null>(null);
@@ -260,6 +261,12 @@ function LinkRequestDialog(props: {
   }
   if (stale.pasteChosen) setManualFor(null);
   const canMint = pairing.kind === "mint";
+  const nearby = useNearbyAsk(
+    props.environmentId,
+    pairing.kind === "ask" && props.open ? machine : null,
+    access,
+  );
+  const mustAsk = pairing.kind === "ask" && nearby.ask.kind !== "approved";
   const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   // An address the agent gave is already filled in; only one the user must type is asked for.
   const asksAddress = needsAddress && item.url === undefined;
@@ -270,7 +277,9 @@ function LinkRequestDialog(props: {
   const current: LinkStep = steps.includes(step) ? step : "access";
   const machineReady =
     target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0);
-  const ready = machineReady && (useExisting || canMint || pairingCode.trim().length > 0);
+  const ready =
+    machineReady &&
+    (useExisting || canMint || pairing.kind === "ask" || pairingCode.trim().length > 0);
 
   const reset = () => {
     setChoice(null);
@@ -281,6 +290,7 @@ function LinkRequestDialog(props: {
     setMintFailed(new Set());
     setStep("machine");
     setError(null);
+    nearby.stop();
   };
 
   // Every close resets, so a reopened dialog never shows the last answer or its pairing code.
@@ -298,7 +308,7 @@ function LinkRequestDialog(props: {
         environmentId: target.environmentId,
       });
     }
-    let code = pairingCode;
+    let code = nearby.ask.kind === "approved" ? nearby.ask.pairingCode : pairingCode;
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
       if (Result.isFailure(minted)) {
@@ -318,6 +328,7 @@ function LinkRequestDialog(props: {
 
   const submit = async () => {
     if (inFlight.current || target.kind === "none") return;
+    if (mustAsk && !useExisting) return nearby.start();
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -326,6 +337,8 @@ function LinkRequestDialog(props: {
       input === null ? null : await answer({ environmentId: props.environmentId, input });
     inFlight.current = false;
     setBusy(false);
+    // The approval is spent, whether the link worked or not.
+    nearby.stop();
     if (result === null) return;
     if (result._tag === "Success") {
       // The card switches to its answered row once the item updates.
@@ -441,7 +454,14 @@ function LinkRequestDialog(props: {
                 {useExisting ? null : (
                   <>
                     {needsAddress ? <LinkAddressWarning address={address} /> : null}
-                    {canMint ? null : waiting !== null && machine !== undefined ? (
+                    {canMint ? null : pairing.kind === "ask" && machine !== undefined ? (
+                      <NearbyLinkNotice
+                        ask={nearby.ask}
+                        target={machine.label}
+                        disabled={busy}
+                        onUseCode={() => setManualFor(targetKey)}
+                      />
+                    ) : waiting !== null && machine !== undefined ? (
                       <LinkPairingWait
                         machine={machine}
                         pairing={waiting}
@@ -528,15 +548,22 @@ function LinkRequestDialog(props: {
           <Button
             form={formId}
             type="submit"
-            disabled={busy || (finishesHere ? !ready : !machineReady)}
+            disabled={
+              busy ||
+              (finishesHere
+                ? !ready || nearby.ask.kind === "asking" || nearby.ask.kind === "waiting"
+                : !machineReady)
+            }
           >
             {busy
               ? gt`Linking…`
               : useExisting
                 ? gt`Use this link`
-                : finishesHere
-                  ? gt({ context: "verb, button that links two machines" })`Link`
-                  : gt`Continue`}
+                : finishesHere && mustAsk
+                  ? gt`Ask ${{ target: targetName }}`
+                  : finishesHere
+                    ? gt({ context: "verb, button that links two machines" })`Link`
+                    : gt`Continue`}
           </Button>
         </WizardFooter>
       </WizardPopup>

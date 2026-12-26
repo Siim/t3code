@@ -372,8 +372,15 @@ it.effect("hands out a link code or a guest link only within what the session it
           tag,
         ): tag is Exclude<
           keyof typeof RPC_REQUIRED_SCOPES,
-          typeof WS_METHODS.peerLinksPairLink | typeof WS_METHODS.guestShareCreate
-        > => tag !== WS_METHODS.peerLinksPairLink && tag !== WS_METHODS.guestShareCreate,
+          | typeof WS_METHODS.peerLinksPairLink
+          | typeof WS_METHODS.peerLinksAsk
+          | typeof WS_METHODS.peerLinksLinkBack
+          | typeof WS_METHODS.guestShareCreate
+        > =>
+          tag !== WS_METHODS.peerLinksPairLink &&
+          tag !== WS_METHODS.peerLinksAsk &&
+          tag !== WS_METHODS.peerLinksLinkBack &&
+          tag !== WS_METHODS.guestShareCreate,
       ),
     );
     let handled = 0;
@@ -392,6 +399,10 @@ it.effect("hands out a link code or a guest link only within what the session it
           };
         }),
       ),
+      group.toLayerHandler(WS_METHODS.peerLinksAsk, () =>
+        Stream.sync(() => ({ verificationCode: `${handled++}` })),
+      ),
+      group.toLayerHandler(WS_METHODS.peerLinksLinkBack, () => Effect.sync(() => void handled++)),
       group.toLayerHandler(WS_METHODS.guestShareCreate, () =>
         Effect.sync(() => handled++).pipe(Effect.andThen(Effect.die("no share in this test"))),
       ),
@@ -423,6 +434,18 @@ it.effect("hands out a link code or a guest link only within what the session it
         access: "full-access",
       }).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+    const linkBack = { url: "http://192.168.1.20:3773", ticket: "ticket" };
+    expect(
+      yield* supervisor[WS_METHODS.peerLinksAsk]({ url: linkBack.url, access: "full-access" }).pipe(
+        Stream.runDrain,
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+    expect(
+      yield* supervisor[WS_METHODS.peerLinksLinkBack]({ ...linkBack, access: "full-access" }).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
     expect(handled).toBe(0);
 
     expect(
@@ -431,6 +454,8 @@ it.effect("hands out a link code or a guest link only within what the session it
     expect(handled).toBe(1);
     yield* supervisor[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.exit);
     expect(handled).toBe(2);
+    yield* supervisor[WS_METHODS.peerLinksLinkBack]({ ...linkBack, access: "auto" });
+    expect(handled).toBe(3);
   }).pipe(Effect.scoped),
 );
 

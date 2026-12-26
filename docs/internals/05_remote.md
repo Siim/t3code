@@ -53,6 +53,16 @@ side lists and revokes it in Sharing & access like any other session, and owns i
 - **Connection filters must run at accept.** The TLS wrapper takes Node's own `connection` listener
   off the server and calls it directly, so the private-network filter never waits for a first byte
   and TLS cannot nest.
+- **A nearby machine is only a claim.** Anyone on the network can answer the multicast DNS question
+  in [`NearbyMachines`](../../apps/server/src/peer/NearbyMachines.ts) under any name, so finding a
+  machine only fills the picker. What ties the user's choice to a key is the code both machines show
+  while [`LinkAsks`](../../apps/server/src/peer/LinkAsks.ts) waits for an approval. It covers the key
+  the asker was given and a random part of each side, and the asker commits to its part before it
+  sees the other. Without that commitment, someone in between could search for a match offline: the
+  code is short because people compare it. The name comes from the asker, so prompts show the code
+  first and quote the name, which could otherwise pose as the code on the other screen.
+- **A request to link comes before any session.** It is taken only from another private address and
+  never from a browser or through a tunnel or proxy, which bring in anyone.
 - **The app's own connections are not covered.** Where an app uses plain http, a listener can read
   the one-time code and spend it first, and whoever can alter that traffic can replace the pin.
 

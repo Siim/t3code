@@ -4,6 +4,7 @@ import {
   mergeUnseenConnectDevices,
   unseenConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
+import { awaitsApproval } from "@t3tools/client-runtime/link-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
@@ -30,8 +31,8 @@ import {
 } from "./connectDeviceApproval";
 
 /**
- * Asks to approve T3 Connect devices waiting on hosts that require it and this phone manages,
- * and tells it about devices that got in on hosts that do not.
+ * Asks to approve machines that want to link to a host this phone manages, and T3 Connect devices
+ * where the host requires it, and tells it about devices that got in where it does not.
  */
 export function ConnectDeviceApprovalCoordinator() {
   const { environments } = useEnvironments();
@@ -49,12 +50,11 @@ export function ConnectDeviceApprovalCoordinator() {
             environment.serverConfig?.settings.requireConnectDeviceApproval === true;
           return (
             <Fragment key={environment.environmentId}>
-              {approvalRequired ? (
-                <EnvironmentApprovalWatcher
-                  environmentId={environment.environmentId}
-                  environmentLabel={environment.label}
-                />
-              ) : null}
+              <EnvironmentApprovalWatcher
+                environmentId={environment.environmentId}
+                environmentLabel={environment.label}
+                approvalRequired={approvalRequired}
+              />
               <NewConnectDeviceWatcher
                 environmentId={environment.environmentId}
                 environmentLabel={environment.label}
@@ -304,7 +304,7 @@ const queuedApprovalPrompt = (
     runAtomCommand(
       appAtomRegistry,
       authEnvironment.approveConnectDevice,
-      { environmentId, input: { pairingLinkId: prompt.pairingLinkId } },
+      { environmentId, input: prompt.approval },
       { reportFailure: false },
     ).then((result) =>
       result._tag !== "Success" ? "failed" : result.value.approved ? "done" : "gone",
@@ -322,7 +322,7 @@ const queuedApprovalPrompt = (
 
 /**
  * Asks about one waiting device again, in the alert and queue that announced it. Only for the
- * hosts watched here: connected, requiring approval, and managed by this phone.
+ * hosts watched here: connected, and managed by this phone.
  */
 export function reviewWaitingConnectDevice(
   input: {
@@ -343,6 +343,7 @@ export function reviewWaitingConnectDevice(
 function EnvironmentApprovalWatcher(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  readonly approvalRequired: boolean;
 }) {
   const m = useMessages();
   const access = useEnvironmentQuery(
@@ -351,7 +352,16 @@ function EnvironmentApprovalWatcher(props: {
   const pairingLinks =
     access.data?.type === "snapshot" ? access.data.payload.pairingLinks : undefined;
 
-  const offerPrompts = useEffectEvent((links: ReadonlyArray<AuthPairingLink>) => {
+  const offerPrompts = useEffectEvent((open: ReadonlyArray<AuthPairingLink>) => {
+    const links = open.filter((link) =>
+      awaitsApproval(link.connectDeviceRequest, props.approvalRequired),
+    );
+    // A machine that stopped asking has nothing left to approve.
+    approvalPrompts.drop(
+      (prompt) =>
+        prompt.environmentId === props.environmentId &&
+        !links.some(({ id }) => id === prompt.pairingLinkId),
+    );
     const prompts = connectDeviceApprovalPrompts(
       {
         environmentLabel: props.environmentLabel,

@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/access-matrix";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { forgetEndedPairingLinks } from "@t3tools/client-runtime/created-pairing-links";
+import { awaitsApproval } from "@t3tools/client-runtime/link-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -179,7 +180,10 @@ export function reviewAccessRequest({ name, link, places }: AccessClientRow): vo
   const environment = places[0]?.environment;
   if (link === null || environment === undefined) return;
   const { environmentId, label } = environment;
-  const note = waitingDevicesNote(environment);
+  const note = waitingDevicesNote({
+    ...environment,
+    approvalRequired: awaitsApproval(link.connectDeviceRequest, environment.approvalRequired),
+  });
   if (note !== null) {
     const code = link.connectDeviceRequest?.verificationCode ?? "";
     alert(name, [mNow(msg`Code ${{ code }}`), mNow(note)].join("\n\n"));

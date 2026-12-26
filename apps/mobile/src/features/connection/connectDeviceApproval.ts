@@ -1,8 +1,14 @@
-import type { AuthClientMetadata, AuthPairingLink } from "@t3tools/contracts/auth";
+import { approvalOf, linkApprovalPrompt } from "@t3tools/client-runtime/link-request";
+import type {
+  AuthApproveConnectDeviceInput,
+  AuthClientMetadata,
+  AuthPairingLink,
+} from "@t3tools/contracts/auth";
 import { type M, mSource, msg } from "gt-react-native";
 
 export interface ConnectDeviceApprovalPrompt {
   readonly pairingLinkId: string;
+  readonly approval: AuthApproveConnectDeviceInput;
   readonly title: string;
   readonly message: string;
 }
@@ -23,23 +29,30 @@ export function connectDeviceApprovalPrompts(
   },
   m: M = mSource,
 ): ReadonlyArray<ConnectDeviceApprovalPrompt> {
-  const waiting = input.pairingLinks.flatMap((link) =>
+  const requests = input.pairingLinks.flatMap((link) =>
     link.connectDeviceRequest !== undefined && !input.shownIds.has(link.id)
       ? [{ link, ...link.connectDeviceRequest }]
       : [],
   );
-  return [...waiting]
+  return [...requests]
     .sort(
       (left, right) =>
         left.link.createdAt.epochMilliseconds - right.link.createdAt.epochMilliseconds,
     )
-    .map(({ link, verificationCode, client: device }) => ({
-      pairingLinkId: link.id,
-      title: m(msg("Approve this device?")),
-      message: m(
-        msg`${{ device: describeConnectDevice(device, m) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
-      ),
-    }));
+    .map(({ link, client: device, ...waiting }) => {
+      const name = describeConnectDevice(device, m);
+      const prompt = linkApprovalPrompt(waiting, { name, environment: input.environmentLabel }, m);
+      return {
+        pairingLinkId: link.id,
+        approval: approvalOf(link.id, waiting),
+        title: prompt?.title ?? m(msg("Approve this device?")),
+        message:
+          prompt?.message ??
+          m(
+            msg`${{ device: name }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: waiting.verificationCode }}. Approve it only if that code matches.`,
+          ),
+      };
+    });
 }
 
 /**

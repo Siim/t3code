@@ -8,6 +8,11 @@ import {
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  approvalOf,
+  awaitsApproval,
+  linkApprovalPrompt,
+} from "@t3tools/client-runtime/link-request";
+import {
   mergeUnseenConnectDevices,
   unseenConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
@@ -71,8 +76,8 @@ const connectedManagedHostsAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("web-connect-device-managed-hosts"));
 
 /**
- * Asks whoever can approve to look at T3 Connect devices waiting on an environment, and tells
- * them about devices that got in without approval.
+ * Asks whoever can approve to look at T3 Connect devices and machines waiting on an environment,
+ * and tells them about devices that got in without approval.
  */
 export function ConnectDeviceApprovalCoordinator() {
   const connected = useAtomValue(connectedManagedHostsAtom);
@@ -80,15 +85,14 @@ export function ConnectDeviceApprovalCoordinator() {
   const hosts = connected.filter((host) => managed.has(host.environmentId));
   return (
     <>
-      {hosts.map((host) =>
-        host.approvalRequired ? (
-          <ConnectDeviceRequestToasts
-            key={host.environmentId}
-            environmentId={host.environmentId}
-            environmentLabel={host.label}
-          />
-        ) : null,
-      )}
+      {hosts.map((host) => (
+        <ConnectDeviceRequestToasts
+          key={host.environmentId}
+          environmentId={host.environmentId}
+          environmentLabel={host.label}
+          approvalRequired={host.approvalRequired}
+        />
+      ))}
       <NewConnectDeviceToast hosts={hosts} />
     </>
   );
@@ -248,9 +252,11 @@ async function reportFailure(
 function ConnectDeviceRequestToasts({
   environmentId,
   environmentLabel,
+  approvalRequired,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  readonly approvalRequired: boolean;
 }) {
   const m = useMessages();
   const navigate = useNavigate();
@@ -269,7 +275,7 @@ function ConnectDeviceRequestToasts({
   const requests =
     access.data?.type === "snapshot"
       ? access.data.payload.pairingLinks.flatMap((link) =>
-          link.connectDeviceRequest
+          link.connectDeviceRequest && awaitsApproval(link.connectDeviceRequest, approvalRequired)
             ? [{ id: link.id, request: link.connectDeviceRequest, expiresAt: link.expiresAt }]
             : [],
         )
@@ -292,6 +298,11 @@ function ConnectDeviceRequestToasts({
     }
     for (const { id, request, remainingMs } of live) {
       const device = describeConnectDeviceClient(request, m);
+      const linkPrompt = linkApprovalPrompt(
+        request,
+        { name: device, environment: environmentLabel },
+        m,
+      );
       const renderedKey = `${request.verificationCode}:${device}`;
       const tracked = toasts.current.get(id);
       if (tracked?.renderedKey === renderedKey) continue;
@@ -301,10 +312,12 @@ function ConnectDeviceRequestToasts({
       };
       const options = stackedThreadToast({
         type: "info",
-        title: m(msg`A device wants to connect to ${{ environmentLabel }}`),
-        description: m(
-          msg`${{ device }}. Approve only if it shows code ${{ code: request.verificationCode }}.`,
-        ),
+        title: linkPrompt?.title ?? m(msg`A device wants to connect to ${{ environmentLabel }}`),
+        description:
+          linkPrompt?.message ??
+          m(
+            msg`${{ device }}. Approve only if it shows code ${{ code: request.verificationCode }}.`,
+          ),
         timeout: remainingMs,
         actionProps: {
           children: m(msg("Approve")),
@@ -313,7 +326,7 @@ function ConnectDeviceRequestToasts({
             void settle(
               id,
               reportFailure(m(msg("Could not approve the device")), () =>
-                approve({ environmentId, input: { pairingLinkId: id } }),
+                approve({ environmentId, input: approvalOf(id, request) }),
               ),
             );
           },

@@ -1149,6 +1149,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           {canReadAccess && connectDeviceRequests.length > 0 ? (
             <ConnectDeviceApprovalSettings
               environmentId={accessEnvironmentId}
+              environment={accessEnvironment?.label ?? gt`This machine`}
               requests={connectDeviceRequests}
               canWrite={canWriteAccess}
             />

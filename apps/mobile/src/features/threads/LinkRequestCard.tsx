@@ -4,6 +4,8 @@ import {
   type LinkableMachine,
   linkDestination,
   type LinkPairing,
+  type NearbyAsk,
+  nearbyAskNotice,
   type LinkPairingInput,
   linkPairing,
   staleLinkChoices,
@@ -36,7 +38,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import type { MessageResolver } from "../../i18n/messages";
-import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
+import { peerLinkEnvironment, useLinkableMachines, useNearbyAsk } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import {
   useEnvironmentScope,
@@ -217,7 +219,7 @@ function LinkRequestSheet(props: {
   const { item } = props;
   const insets = useSafeAreaInsets();
   const pickMachine = picksMachine(item);
-  const listed = useLinkableMachines(props.environmentId, true);
+  const listed = useLinkableMachines(props.environmentId, true, true);
   const machines = useMemo(() => rankMachinesByHint(listed, item.hint), [listed, item.hint]);
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
@@ -273,12 +275,16 @@ function LinkRequestSheet(props: {
   }
   if (stale.pasteChosen) setManualFor(null);
   const canMint = pairing.kind === "mint";
+  const asked = pairing.kind === "ask" ? machine : undefined;
+  const nearby = useNearbyAsk(props.environmentId, asked, access);
+  const mustAsk = pairing.kind === "ask" && nearby.ask.kind !== "approved";
   const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   const useExisting = target.kind === "machine" && target.linked;
   const ready =
     target.kind !== "none" &&
     (useExisting ||
-      ((!needsAddress || address.trim().length > 0) && (canMint || pairingCode.trim().length > 0)));
+      ((!needsAddress || address.trim().length > 0) &&
+        (canMint || pairing.kind === "ask" || pairingCode.trim().length > 0)));
 
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
@@ -288,7 +294,7 @@ function LinkRequestSheet(props: {
         environmentId: target.environmentId,
       });
     }
-    let code = pairingCode;
+    let code = nearby.ask.kind === "approved" ? nearby.ask.pairingCode : pairingCode;
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
       if (Result.isFailure(minted)) {
@@ -308,6 +314,7 @@ function LinkRequestSheet(props: {
 
   const submit = async () => {
     if (inFlight.current || target.kind === "none") return;
+    if (mustAsk && !useExisting) return nearby.start();
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -316,6 +323,8 @@ function LinkRequestSheet(props: {
       input === null ? null : await answer({ environmentId: props.environmentId, input });
     inFlight.current = false;
     setBusy(false);
+    // The approval is spent, whether the link worked or not.
+    nearby.stop();
     if (result === null) return;
     if (result._tag === "Success") {
       setPasted({ key: "", code: "" });
@@ -432,7 +441,7 @@ function LinkRequestSheet(props: {
           </Text>
         ) : target.kind === "none" ? null : (
           <>
-            {canMint ? null : waiting !== null && machine !== undefined ? (
+            {canMint || asked !== undefined ? null : waiting !== null && machine !== undefined ? (
               <LinkPairingWait
                 machine={machine}
                 pairing={waiting}
@@ -492,6 +501,15 @@ function LinkRequestSheet(props: {
                 there cannot change that environment's own threads, projects or settings.
               </T>
             </Text>
+            {/* Next to the button, so pressing it leaves the code on screen. */}
+            {asked === undefined ? null : (
+              <NearbyLinkNotice
+                ask={nearby.ask}
+                target={asked.label}
+                disabled={busy}
+                onUseCode={() => setManualFor(targetKey)}
+              />
+            )}
           </>
         )}
         {error !== null ? (
@@ -509,9 +527,11 @@ function LinkRequestSheet(props: {
               ? gt`Linking…`
               : useExisting
                 ? gt`Use this link`
-                : gt({ context: "verb, confirms linking the machine" })`Link`
+                : mustAsk
+                  ? gt`Ask ${{ target: targetName }}`
+                  : gt({ context: "verb, confirms linking the machine" })`Link`
           }
-          disabled={busy || !ready}
+          disabled={busy || !ready || nearby.ask.kind === "asking" || nearby.ask.kind === "waiting"}
           onPress={() => void submit()}
           tone="primary"
           fullWidth
@@ -597,6 +617,39 @@ function LinkPairingWait(props: {
   );
 }
 
+/** Shown for a nearby machine in place of the pairing code field. */
+function NearbyLinkNotice(props: {
+  readonly ask: NearbyAsk;
+  readonly target: string;
+  readonly disabled: boolean;
+  readonly onUseCode: () => void;
+}) {
+  const gt = useGT();
+  const notice = nearbyAskNotice(props.ask, props.target, useMessages());
+  return (
+    <View className="gap-2">
+      <View accessibilityLiveRegion="polite" className="gap-1 rounded-xl border border-border p-3">
+        <Text className="font-t3-bold text-sm text-foreground">{notice.title}</Text>
+        <Text className="font-sans text-xs leading-snug text-foreground-muted">
+          {notice.detail}
+        </Text>
+        {notice.code === null ? null : (
+          <Text selectable className="font-t3-bold text-2xl tracking-widest text-foreground">
+            {notice.code}
+          </Text>
+        )}
+      </View>
+      <Button
+        label={gt`Use a pairing code instead`}
+        tone="text"
+        disabled={props.disabled}
+        onPress={props.onUseCode}
+        fullWidth
+      />
+    </View>
+  );
+}
+
 /** One machine in the sheet's list: its glyph, name, and whether it is linked or reachable. */
 function MachineRow(props: {
   readonly machine: LinkableMachine;
@@ -613,7 +666,9 @@ function MachineRow(props: {
       ? null
       : machine.connectOnly
         ? "T3 Connect"
-        : gt`Not connected`;
+        : machine.nearby
+          ? gt({ context: "a machine found on the local network" })`Nearby`
+          : gt`Not connected`;
   return (
     <Pressable
       accessibilityRole="radio"

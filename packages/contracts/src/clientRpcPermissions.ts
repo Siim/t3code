@@ -12,8 +12,8 @@ import {
   AuthTerminalOperateScope,
   type AuthEnvironmentScope,
   mcpClientScopes,
+  AuthMcpClientAccess,
 } from "./auth.ts";
-import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
@@ -112,6 +112,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairClient]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
+  [WS_METHODS.peerLinksNearby]: AuthAccessWriteScope,
+  [WS_METHODS.peerLinksAsk]: AuthAccessWriteScope,
+  [WS_METHODS.peerLinksLinkBack]: AuthAccessWriteScope,
   // Moving a thread ends its work here and starts it on the linked environment.
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
@@ -123,7 +126,9 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
-const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodeAccessHandedOut = Schema.decodeUnknownSync(
+  Schema.Struct({ access: AuthMcpClientAccess }),
+);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -142,9 +147,14 @@ export function clientRpcRequiredScopes(
     )
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
   }
-  // Handing out access takes holding it: the caller gets back a credential it can spend itself.
-  if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
-    const held = mcpClientScopes(decodeLinkPairing(input).access);
+  // Handing out access takes holding it, here or on the linked environment.
+  if (
+    (method === WS_METHODS.peerLinksPairLink ||
+      method === WS_METHODS.peerLinksAsk ||
+      method === WS_METHODS.peerLinksLinkBack) &&
+    input !== undefined
+  ) {
+    const held = mcpClientScopes(decodeAccessHandedOut(input).access);
     return [AuthAccessWriteScope, ...held];
   }
   if (method === WS_METHODS.guestShareCreate) {
